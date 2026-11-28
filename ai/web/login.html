@@ -26,60 +26,55 @@
   html, body { min-height: 100%; }
   body {
     min-height: 100vh;
+    min-height: 100dvh;
     font-family: var(--sans);
     color: var(--ink);
-    background:
-      radial-gradient(900px 520px at 8% 4%, rgba(234, 88, 12, .18), transparent 60%),
-      radial-gradient(760px 480px at 92% 96%, rgba(194, 65, 12, .12), transparent 62%),
-      #f4ede5;
-    display: grid;
-    place-items: center;
-    padding: 30px;
+    background: #f6f3ea;
   }
   a { color: inherit; }
 
   .shell {
-    width: min(1120px, 100%);
-    min-height: 660px;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
     display: grid;
-    grid-template-columns: 1.02fr .98fr;
+    grid-template-columns: 1fr 1fr;
     background: var(--paper);
-    border-radius: 30px;
-    overflow: hidden;
-    box-shadow: 0 2px 4px rgba(60, 30, 10, .05), 0 40px 90px -40px rgba(60, 30, 10, .42);
-    border: 1px solid rgba(255, 255, 255, .7);
   }
 
-  /* ── 左：品牌視覺 ── */
+  /* ── 左：書法視覺 ── */
   .visual {
     position: relative;
     overflow: hidden;
-    padding: 38px 40px 34px;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 36px 40px 28px;
     display: flex;
     flex-direction: column;
-    color: #fff7ed;
-    background:
-      radial-gradient(120% 90% at 80% 12%, rgba(234, 88, 12, .55), transparent 58%),
-      radial-gradient(110% 80% at 10% 96%, rgba(154, 52, 18, .7), transparent 62%),
-      linear-gradient(160deg, #2a1a12 0%, #1d120c 48%, #150d09 100%);
+    background: #f6f7f0;
+    border-right: 1px solid rgba(120, 80, 40, .12);
   }
-  .visual::before {
-    content: "";
+  .quote-art {
     position: absolute;
-    inset: -20% -30% auto auto;
-    width: 520px; height: 520px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 237, 213, .13);
-    box-shadow: 0 0 0 60px rgba(255, 237, 213, .03), 0 0 0 130px rgba(255, 237, 213, .022);
-    pointer-events: none;
+    inset: 0;
+    display: block;
+    background: #f6f7f0;
   }
-  .visual::after {
-    content: "";
-    position: absolute; right: -90px; bottom: -110px;
-    width: 360px; height: 360px; border-radius: 50%;
-    background: radial-gradient(circle, rgba(234, 88, 12, .34), transparent 68%);
-    filter: blur(4px);
+  .quote-art img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: contain;
+    object-position: center;
+  }
+  .visual-shade {
+    position: absolute; inset: 0;
     pointer-events: none;
+    background: linear-gradient(180deg,
+      rgba(246, 247, 240, .9) 0%,
+      rgba(246, 247, 240, 0) 18%,
+      rgba(246, 247, 240, 0) 76%,
+      rgba(246, 247, 240, .84) 100%);
   }
 
   .brand {
@@ -87,6 +82,7 @@
     display: flex; align-items: baseline; gap: 13px;
     text-decoration: none;
     letter-spacing: .18em;
+    color: var(--ink);
   }
   .brand b {
     font-family: var(--serif);
@@ -94,62 +90,21 @@
   }
   .brand span {
     font-size: 9.5px; letter-spacing: .32em;
-    color: rgba(255, 237, 213, .55);
+    color: var(--ink-3);
     text-transform: uppercase;
-  }
-
-  .visual-main {
-    position: relative; z-index: 2;
-    margin: auto 0;
-    padding: 26px 0 8px;
-  }
-  .gua {
-    display: flex; flex-direction: column; gap: 9px;
-    width: 172px; margin-bottom: 34px;
-  }
-  .gua .row { display: flex; gap: 12px; height: 7px; }
-  .gua i {
-    display: block; height: 7px; border-radius: 2px;
-    background: linear-gradient(90deg, #f6b083, #ea580c);
-    box-shadow: 0 0 18px rgba(234, 88, 12, .28);
-  }
-  .gua .full i { width: 100%; }
-  .gua .split i { width: calc(50% - 6px); }
-  .gua .muted i { opacity: .26; }
-
-  .kicker {
-    font-size: 10px; letter-spacing: .34em;
-    color: rgba(255, 237, 213, .5);
-    text-transform: uppercase;
-    margin-bottom: 14px;
-  }
-  .visual h1 {
-    font-family: var(--serif);
-    font-size: clamp(32px, 3.5vw, 44px);
-    font-weight: 400;
-    line-height: 1.42;
-    letter-spacing: .06em;
-  }
-  .visual h1 em {
-    font-style: normal;
-    color: #f6b083;
-  }
-  .visual-main p {
-    margin-top: 18px;
-    max-width: 350px;
-    font-size: 13px; line-height: 2;
-    color: rgba(255, 237, 213, .68);
   }
 
   .visual-foot {
     position: relative; z-index: 2;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding-top: 22px;
-    border-top: 1px solid rgba(255, 237, 213, .12);
-    font-size: 11px; letter-spacing: .04em;
-    color: rgba(255, 237, 213, .58);
+    margin-top: auto;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; flex-wrap: wrap;
+    padding-top: 16px;
+    border-top: 1px solid rgba(120, 80, 40, .16);
+    font-size: 10.5px; letter-spacing: .05em;
+    color: var(--ink-2);
   }
-  .visual-foot span:last-child { color: #f6b083; }
+  .visual-foot span:last-child { color: var(--orange-2); }
 
   /* ── 右：表單 ── */
   .panel {
@@ -325,21 +280,29 @@
   }
 
   @media (max-width: 900px) {
-    body { padding: 0; display: block; background: #f4ede5; }
+    body { display: block; background: #f6f7f0; }
     .shell {
       min-height: 100vh; min-height: 100dvh;
       grid-template-columns: 1fr;
-      border-radius: 0;
-      border: 0;
-      box-shadow: none;
     }
-    .visual { padding: 30px 28px 26px; min-height: 250px; }
-    .gua { display: none; }
-    .visual-main { margin: 18px 0 0; padding: 0; }
-    .visual h1 { font-size: 30px; }
-    .visual-main p { display: none; }
+    .visual {
+      height: 330px;
+      min-height: 330px;
+      padding: 20px 22px 16px;
+      border-right: 0;
+      border-bottom: 1px solid rgba(120, 80, 40, .12);
+    }
+    .quote-art img { object-fit: contain; }
+    .visual-shade {
+      background: linear-gradient(180deg,
+        rgba(246, 247, 240, .86) 0%,
+        rgba(246, 247, 240, 0) 22%,
+        rgba(246, 247, 240, 0) 84%,
+        rgba(246, 247, 240, .5) 100%);
+    }
+    .brand b { font-size: 23px; }
     .visual-foot { display: none; }
-    .panel { padding: 26px 24px 34px; }
+    .panel { padding: 24px 24px 34px; }
     .form-wrap { margin: 0 auto; }
     .back { align-self: flex-end; }
   }
@@ -351,26 +314,18 @@
 </head>
 <body>
 <main class="shell">
-  <section class="visual" aria-label="知幾 AI 六爻解讀">
+  <section class="visual" aria-label="凡事發生，皆有利於我">
+    <picture class="quote-art">
+      <source srcset="/assets/login-quote.webp" type="image/webp">
+      <img src="/assets/login-quote.png" alt="書法：凡事發生，皆有利於我">
+    </picture>
+    <div class="visual-shade" aria-hidden="true"></div>
+
     <a class="brand" href="/"><b>知幾</b><span>AI 六爻</span></a>
 
-    <div class="visual-main">
-      <div class="gua" aria-hidden="true">
-        <span class="row full"><i></i></span>
-        <span class="row split"><i></i><i></i></span>
-        <span class="row full"><i></i></span>
-        <span class="row split muted"><i></i><i></i></span>
-        <span class="row full muted"><i></i></span>
-        <span class="row split"><i></i><i></i></span>
-      </div>
-      <p class="kicker">執業卦師訓練</p>
-      <h1>問事於卦<br><em>觀象於心</em></h1>
-      <p>由祥師兄參與建立判斷體系，結合傳統六爻理論與 AI，逐象解讀當下情勢、關鍵與時機，不只給你一句吉凶。</p>
-    </div>
-
     <div class="visual-foot">
-      <span>每日 1 題免費</span>
-      <span>登入再多 10 題</span>
+      <span>執業卦師訓練 · AI 六爻解讀</span>
+      <span>每日 1 題免費 · 登入再 10 題</span>
     </div>
   </section>
 

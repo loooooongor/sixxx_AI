@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **登入頁（`/login.html`）**: 依參考稿設計左右分欄登入頁——左側橙黑品牌視覺、右側 Email／密碼與 Google 登入（不含 Apple），支援登入／建立帳號、顯示密碼、錯誤提示與響應式版面；頁面 `noindex`。品牌主色由朱紅改為橙色（`--accent`），首頁登入按鈕、額度提示與帳號面板同步。
+- **登入頁（`/login.html`）**: 滿版左右分欄、無外圍卡框；左側使用「凡事發生，皆有利於我」書法圖（PNG＋WebP），右側 Email／密碼與 Google 登入（不含 Apple），支援登入／建立帳號、顯示密碼、錯誤提示與響應式版面；頁面 `noindex`。品牌主色由朱紅改為橙色（`--accent`），首頁登入按鈕、額度提示與帳號面板同步。
 - **登入與額度（Supabase）**: 首頁新增登入／註冊面板、帳號狀態與額度提示。未登入每日 1 題（簽名 cookie）；登入後每日 1 題 + 一次性 10 題（Supabase `user_metadata`）。後端新增 `GET /api/auth/config`、`GET /api/quota`，`/api/read` 會回 402 `need_login` 並附額度；前端收到後顯示「登入領取 10 題」按鈕。環境變數 `SUPABASE_URL`、`SUPABASE_ANON_KEY`、`LIUYAO_QUOTA_SECRET` 只放 `.env`／Vercel 環境變數；`.vercelignore` 已排除 `.env`。
 - **Engine（三合局補全：內卦／外卦三合局）**: 限**初+三爻**或**四+上爻皆明動**，取兩動爻的「原支＋變支」共四支，任三支成局且**動支、變支並見**，方論內／外卦三合局；二、五爻動不成局，靜爻（含暗動）不能頂替明動。缺支由變爻補出者，原「虛合待填實」升為**實成之局**（新增 `Board.sanhe_local`）。
 - **Engine（暗動）**: 暗動收斂為三條件——**靜爻／日辰六沖／旺相**；並新增「靜爻不旺但**得明動之爻生助**，逢日沖亦作暗動」一途（`Line.dark_move_reason`、`dark_move_via`）。動爻被日沖只論「動而愈動／沖散」，不再誤判暗動。
