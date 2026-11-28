@@ -209,6 +209,38 @@ async function authHeaders() {
   return session ? { Authorization: `Bearer ${session.access_token}` } : {};
 }
 
+async function consumeOAuthHash() {
+  if (typeof URLSearchParams === "undefined") return false;
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+  if (hash.get("error_description")) {
+    toast(hash.get("error_description"));
+  }
+  const token = hash.get("access_token");
+  if (!token) return false;
+  let user = null;
+  if (authCfg) {
+    try {
+      const res = await fetch(`${authCfg.url}/auth/v1/user`, {
+        headers: {
+          apikey: authCfg.anon_key,
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (res.ok) user = await res.json();
+    } catch {
+      /* 沒有用戶資料也能先登入，額度查詢會再補 */
+    }
+  }
+  saveAuthSession({
+    access_token: token,
+    refresh_token: hash.get("refresh_token") || "",
+    expires_at: Date.now() + Number(hash.get("expires_in") || 3600) * 1000,
+    user: user ? { id: user.id, email: user.email } : null,
+  });
+  history.replaceState(null, "", location.pathname + location.search);
+  return true;
+}
+
 async function initAuth() {
   loadAuthSession();
   try {
@@ -217,6 +249,7 @@ async function initAuth() {
   } catch {
     authCfg = null;
   }
+  await consumeOAuthHash();
   await ensureAuthSession();
   await refreshQuota();
 }
@@ -643,7 +676,10 @@ function renderLlmState() {
 
 function bindEvents() {
   $("#btnNew").addEventListener("click", resetChat);
-  $("#btnAccount").addEventListener("click", openAuth);
+  $("#btnAccount").addEventListener("click", () => {
+    if (authSession) openAuth();
+    else location.href = "/login.html";
+  });
   $("#btnCloseAuth").addEventListener("click", closeAuth);
   $("#authBackdrop").addEventListener("click", closeAuth);
   $("#btnAuthSubmit").addEventListener("click", submitAuth);

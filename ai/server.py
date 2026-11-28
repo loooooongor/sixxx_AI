@@ -234,7 +234,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 return self._serve_static("index.html")
-            if path in ("/pricing.html", "/billing-success.html", "/robots.txt"):
+            if path in ("/pricing.html", "/billing-success.html", "/robots.txt",
+                        "/login.html"):
                 return self._serve_static(path.lstrip("/"))
             if path.startswith("/assets/"):
                 return self._serve_static(path.lstrip("/"))

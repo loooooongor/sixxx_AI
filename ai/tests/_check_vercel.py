@@ -33,7 +33,7 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-for rel in ("index.html", "pricing.html", "billing-success.html",
+for rel in ("index.html", "login.html", "pricing.html", "billing-success.html",
             "robots.txt",
             "assets/app.css", "assets/app.js",
             "assets/coin-front.png", "assets/coin-back.png",
@@ -66,6 +66,11 @@ if faq_ld:
     check("FAQPage 有 8 條", len(data.get("mainEntity", [])), 8)
 check("robots 禁止爬 /api", "Disallow: /api/" in
       (ROOT / "public" / "robots.txt").read_text(encoding="utf-8"), True)
+
+login_html = (ROOT / "public" / "login.html").read_text(encoding="utf-8")
+check("登入頁 noindex", 'name="robots" content="noindex"' in login_html, True)
+check("登入頁有 Google", "provider=google" in login_html, True)
+check("登入頁沒有 Apple", "Apple" not in login_html, True)
 
 check("app.py 存在", (ROOT / "app.py").is_file(), True)
 check("api/ 舊 wrapper 已移除", not (ROOT / "api").exists(), True)
@@ -112,6 +117,10 @@ check("402 提示登入", json.loads(r.get_data(as_text=True)).get("need_login")
 r = Client(flask_app).get("/")
 check("首頁 200", r.status_code, 200)
 check("首頁有品牌", "知幾" in r.get_data(as_text=True), True)
+
+r = Client(flask_app).get("/login.html")
+check("登入頁 200", r.status_code, 200)
+check("登入頁有 Google", "provider=google" in r.get_data(as_text=True), True)
 
 print()
 if fails:

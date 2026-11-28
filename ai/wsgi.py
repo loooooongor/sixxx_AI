@@ -138,6 +138,11 @@ def pricing_page():
     return send_from_directory(WEB_DIR, "pricing.html")
 
 
+@app.get("/login.html")
+def login_page():
+    return send_from_directory(WEB_DIR, "login.html")
+
+
 @app.get("/billing-success.html")
 def billing_success_page():
     return send_from_directory(WEB_DIR, "billing-success.html")

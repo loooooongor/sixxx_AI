@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#c2410c">
+<title>登入 · 知幾 AI 六爻解讀</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%23c2410c'/><text x='50' y='72' font-size='60' text-anchor='middle' fill='%23fff7ed' font-family='serif'>卦</text></svg>">
+<style>
+  :root {
+    --orange: #c2410c;
+    --orange-2: #9a3412;
+    --orange-3: #ea580c;
+    --orange-soft: #fff1e6;
+    --cream: #fbf6ef;
+    --paper: #fffdfa;
+    --ink: #241a14;
+    --ink-2: #5c4b40;
+    --ink-3: #8b776a;
+    --line: #eadfd4;
+    --serif: "Songti TC", "Songti SC", "Noto Serif TC", "Source Han Serif TC", "PMingLiU", Georgia, serif;
+    --sans: "PingFang TC", "PingFang SC", "Hiragino Sans GB", "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; }
+  body {
+    min-height: 100vh;
+    font-family: var(--sans);
+    color: var(--ink);
+    background:
+      radial-gradient(900px 520px at 8% 4%, rgba(234, 88, 12, .18), transparent 60%),
+      radial-gradient(760px 480px at 92% 96%, rgba(194, 65, 12, .12), transparent 62%),
+      #f4ede5;
+    display: grid;
+    place-items: center;
+    padding: 30px;
+  }
+  a { color: inherit; }
+
+  .shell {
+    width: min(1120px, 100%);
+    min-height: 660px;
+    display: grid;
+    grid-template-columns: 1.02fr .98fr;
+    background: var(--paper);
+    border-radius: 30px;
+    overflow: hidden;
+    box-shadow: 0 2px 4px rgba(60, 30, 10, .05), 0 40px 90px -40px rgba(60, 30, 10, .42);
+    border: 1px solid rgba(255, 255, 255, .7);
+  }
+
+  /* ── 左：品牌視覺 ── */
+  .visual {
+    position: relative;
+    overflow: hidden;
+    padding: 38px 40px 34px;
+    display: flex;
+    flex-direction: column;
+    color: #fff7ed;
+    background:
+      radial-gradient(120% 90% at 80% 12%, rgba(234, 88, 12, .55), transparent 58%),
+      radial-gradient(110% 80% at 10% 96%, rgba(154, 52, 18, .7), transparent 62%),
+      linear-gradient(160deg, #2a1a12 0%, #1d120c 48%, #150d09 100%);
+  }
+  .visual::before {
+    content: "";
+    position: absolute;
+    inset: -20% -30% auto auto;
+    width: 520px; height: 520px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 237, 213, .13);
+    box-shadow: 0 0 0 60px rgba(255, 237, 213, .03), 0 0 0 130px rgba(255, 237, 213, .022);
+    pointer-events: none;
+  }
+  .visual::after {
+    content: "";
+    position: absolute; right: -90px; bottom: -110px;
+    width: 360px; height: 360px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(234, 88, 12, .34), transparent 68%);
+    filter: blur(4px);
+    pointer-events: none;
+  }
+
+  .brand {
+    position: relative; z-index: 2;
+    display: flex; align-items: baseline; gap: 13px;
+    text-decoration: none;
+    letter-spacing: .18em;
+  }
+  .brand b {
+    font-family: var(--serif);
+    font-size: 26px; font-weight: 400;
+  }
+  .brand span {
+    font-size: 9.5px; letter-spacing: .32em;
+    color: rgba(255, 237, 213, .55);
+    text-transform: uppercase;
+  }
+
+  .visual-main {
+    position: relative; z-index: 2;
+    margin: auto 0;
+    padding: 26px 0 8px;
+  }
+  .gua {
+    display: flex; flex-direction: column; gap: 9px;
+    width: 172px; margin-bottom: 34px;
+  }
+  .gua .row { display: flex; gap: 12px; height: 7px; }
+  .gua i {
+    display: block; height: 7px; border-radius: 2px;
+    background: linear-gradient(90deg, #f6b083, #ea580c);
+    box-shadow: 0 0 18px rgba(234, 88, 12, .28);
+  }
+  .gua .full i { width: 100%; }
+  .gua .split i { width: calc(50% - 6px); }
+  .gua .muted i { opacity: .26; }
+
+  .kicker {
+    font-size: 10px; letter-spacing: .34em;
+    color: rgba(255, 237, 213, .5);
+    text-transform: uppercase;
+    margin-bottom: 14px;
+  }
+  .visual h1 {
+    font-family: var(--serif);
+    font-size: clamp(32px, 3.5vw, 44px);
+    font-weight: 400;
+    line-height: 1.42;
+    letter-spacing: .06em;
+  }
+  .visual h1 em {
+    font-style: normal;
+    color: #f6b083;
+  }
+  .visual-main p {
+    margin-top: 18px;
+    max-width: 350px;
+    font-size: 13px; line-height: 2;
+    color: rgba(255, 237, 213, .68);
+  }
+
+  .visual-foot {
+    position: relative; z-index: 2;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding-top: 22px;
+    border-top: 1px solid rgba(255, 237, 213, .12);
+    font-size: 11px; letter-spacing: .04em;
+    color: rgba(255, 237, 213, .58);
+  }
+  .visual-foot span:last-child { color: #f6b083; }
+
+  /* ── 右：表單 ── */
+  .panel {
+    position: relative;
+    display: flex; flex-direction: column;
+    padding: 34px 46px 30px;
+    background: linear-gradient(180deg, #fffdfa, #fffaf4);
+  }
+  .back {
+    align-self: flex-end;
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 11.5px; letter-spacing: .04em;
+    color: var(--ink-3); text-decoration: none;
+    padding: 7px 10px; border-radius: 8px;
+    transition: color .2s, background .2s;
+  }
+  .back:hover { color: var(--orange); background: var(--orange-soft); }
+
+  .form-wrap { width: min(370px, 100%); margin: auto; padding: 10px 0 18px; }
+  .form-head h2 {
+    font-family: var(--serif);
+    font-size: 30px; font-weight: 400;
+    letter-spacing: .04em;
+    color: var(--ink);
+  }
+  .form-head p {
+    margin-top: 9px;
+    font-size: 12.5px; line-height: 1.8;
+    color: var(--ink-3);
+  }
+
+  .tabs {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin: 22px 0 20px;
+    padding: 4px;
+    background: #f4ece2;
+    border-radius: 12px;
+  }
+  .tab {
+    appearance: none; border: 0; cursor: pointer;
+    padding: 10px 8px;
+    border-radius: 9px;
+    background: transparent;
+    font-family: var(--sans); font-size: 12.5px; letter-spacing: .06em;
+    color: var(--ink-3);
+    transition: background .18s, color .18s, box-shadow .18s;
+  }
+  .tab.is-on {
+    background: #fff;
+    color: var(--orange-2);
+    box-shadow: 0 1px 2px rgba(80, 40, 10, .06), 0 8px 18px -14px rgba(80, 40, 10, .4);
+  }
+
+  .field { display: block; margin-bottom: 14px; }
+  .field-label {
+    display: block; margin-bottom: 7px;
+    font-size: 11px; letter-spacing: .08em;
+    color: var(--ink-2);
+  }
+  .input-wrap { position: relative; }
+  .input {
+    width: 100%; height: 48px;
+    padding: 0 14px;
+    font-family: var(--sans); font-size: 13.5px;
+    color: var(--ink);
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    outline: none;
+    transition: border-color .18s, box-shadow .18s, background .18s;
+  }
+  .input::placeholder { color: #b9a99b; }
+  .input:focus {
+    border-color: var(--orange-3);
+    box-shadow: 0 0 0 4px rgba(234, 88, 12, .12);
+  }
+  .eye {
+    position: absolute; top: 50%; right: 8px;
+    transform: translateY(-50%);
+    width: 32px; height: 32px;
+    display: grid; place-items: center;
+    border: 0; background: transparent; cursor: pointer;
+    color: var(--ink-3); border-radius: 8px;
+  }
+  .eye:hover { color: var(--orange); background: var(--orange-soft); }
+
+  .error, .notice {
+    display: none;
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 12px; line-height: 1.7;
+  }
+  .error { background: #fdecec; color: #9f2d20; border: 1px solid #f6cfc9; }
+  .notice { background: #eef7f0; color: #2f6b43; border: 1px solid #cfe6d6; }
+  .error.is-on, .notice.is-on { display: block; }
+
+  .primary {
+    width: 100%; height: 48px; margin-top: 4px;
+    border: 0; border-radius: 11px; cursor: pointer;
+    font-family: var(--sans); font-size: 13.5px; letter-spacing: .1em;
+    color: #fff8f1;
+    background: linear-gradient(180deg, var(--orange-3), var(--orange));
+    box-shadow: 0 10px 22px -14px rgba(154, 52, 18, .8);
+    transition: filter .18s, transform .06s;
+  }
+  .primary:hover { filter: brightness(1.04); }
+  .primary:active { transform: translateY(1px); }
+  .primary:disabled { opacity: .6; cursor: default; }
+
+  .divider {
+    display: flex; align-items: center; gap: 12px;
+    margin: 18px 0 14px;
+    font-size: 10.5px; letter-spacing: .16em;
+    color: var(--ink-3);
+  }
+  .divider::before, .divider::after {
+    content: ""; flex: 1; height: 1px; background: var(--line);
+  }
+
+  .google {
+    width: 100%; height: 48px;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: #fff;
+    font-family: var(--sans); font-size: 13px; letter-spacing: .02em;
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: border-color .18s, box-shadow .18s, background .18s;
+  }
+  .google:hover {
+    border-color: #d8c7b8;
+    box-shadow: 0 8px 20px -18px rgba(80, 40, 10, .5);
+  }
+  .google svg { width: 18px; height: 18px; flex-shrink: 0; }
+
+  .legal {
+    margin-top: 16px;
+    font-size: 10.5px; line-height: 1.8;
+    color: var(--ink-3);
+    text-align: center;
+  }
+  .legal a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }
+  .legal a:hover { color: var(--orange); }
+
+  .signed-in {
+    display: none;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    font-size: 13px; line-height: 1.8;
+    color: var(--ink-2);
+  }
+  .signed-in.is-on { display: block; }
+  .signed-in strong { color: var(--ink); }
+  .signed-in .row {
+    display: flex; gap: 10px; margin-top: 14px;
+  }
+  .signed-in button, .signed-in a {
+    flex: 1; height: 40px;
+    display: grid; place-items: center;
+    border-radius: 9px; font-size: 12px;
+    text-decoration: none; cursor: pointer;
+  }
+  .signed-in .go {
+    border: 0; background: var(--orange); color: #fff8f1;
+  }
+  .signed-in .out {
+    border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  }
+
+  @media (max-width: 900px) {
+    body { padding: 0; display: block; background: #f4ede5; }
+    .shell {
+      min-height: 100vh; min-height: 100dvh;
+      grid-template-columns: 1fr;
+      border-radius: 0;
+      border: 0;
+      box-shadow: none;
+    }
+    .visual { padding: 30px 28px 26px; min-height: 250px; }
+    .gua { display: none; }
+    .visual-main { margin: 18px 0 0; padding: 0; }
+    .visual h1 { font-size: 30px; }
+    .visual-main p { display: none; }
+    .visual-foot { display: none; }
+    .panel { padding: 26px 24px 34px; }
+    .form-wrap { margin: 0 auto; }
+    .back { align-self: flex-end; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <section class="visual" aria-label="知幾 AI 六爻解讀">
+    <a class="brand" href="/"><b>知幾</b><span>AI 六爻</span></a>
+
+    <div class="visual-main">
+      <div class="gua" aria-hidden="true">
+        <span class="row full"><i></i></span>
+        <span class="row split"><i></i><i></i></span>
+        <span class="row full"><i></i></span>
+        <span class="row split muted"><i></i><i></i></span>
+        <span class="row full muted"><i></i></span>
+        <span class="row split"><i></i><i></i></span>
+      </div>
+      <p class="kicker">執業卦師訓練</p>
+      <h1>問事於卦<br><em>觀象於心</em></h1>
+      <p>由祥師兄參與建立判斷體系，結合傳統六爻理論與 AI，逐象解讀當下情勢、關鍵與時機，不只給你一句吉凶。</p>
+    </div>
+
+    <div class="visual-foot">
+      <span>每日 1 題免費</span>
+      <span>登入再多 10 題</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <a class="back" href="/">返回知幾 <span aria-hidden="true">↗</span></a>
+
+    <div class="form-wrap">
+      <div id="signedIn" class="signed-in">
+        <div>你已登入：<strong id="signedEmail"></strong></div>
+        <div class="row">
+          <a class="go" href="/">繼續解卦</a>
+          <button class="out" id="btnSignOut" type="button">登出</button>
+        </div>
+      </div>
+
+      <div id="authPanel">
+        <div class="form-head">
+          <h2 id="headTitle">登入知幾</h2>
+          <p id="headSub">以 Email 或 Google 登入，繼續你的六爻解讀。</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="登入或註冊">
+          <button class="tab is-on" id="tabLogin" type="button" role="tab" aria-selected="true">登入</button>
+          <button class="tab" id="tabSignup" type="button" role="tab" aria-selected="false">建立帳號</button>
+        </div>
+
+        <p class="error" id="formError" role="alert"></p>
+        <p class="notice" id="formNotice" role="status"></p>
+
+        <form id="authForm" novalidate>
+          <label class="field">
+            <span class="field-label">Email</span>
+            <input class="input" id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          </label>
+          <label class="field">
+            <span class="field-label">密碼</span>
+            <span class="input-wrap">
+              <input class="input" id="password" type="password" autocomplete="current-password" placeholder="至少 6 位" required>
+              <button class="eye" id="btnEye" type="button" aria-label="顯示密碼" aria-pressed="false">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+              </button>
+            </span>
+          </label>
+
+          <button class="primary" id="btnSubmit" type="submit">登入</button>
+        </form>
+
+        <div class="divider">或</div>
+
+        <button class="google" id="btnGoogle" type="button">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#4285F4" d="M45.1 24.5c0-1.6-.15-3.2-.43-4.7H24v8.9h11.8a10 10 0 0 1-4.4 6.6v5.5h7.1c4.2-3.9 6.6-9.6 6.6-16.3Z"/>
+            <path fill="#34A853" d="M24 46c6 0 11-2 14.5-5.5l-7.1-5.5c-2 1.3-4.5 2.1-7.4 2.1-5.8 0-10.7-3.9-12.5-9.1H4.2v5.7A22 22 0 0 0 24 46Z"/>
+            <path fill="#FBBC05" d="M11.5 28a13.3 13.3 0 0 1 0-8.5v-5.7H4.2a22 22 0 0 0 0 19.9l7.3-5.7Z"/>
+            <path fill="#EA4335" d="M24 9.5c3.3 0 6.2 1.1 8.5 3.4l6.3-6.3A21.2 21.2 0 0 0 24 1.5 22 22 0 0 0 4.2 13.3l7.3 5.7C13.3 13.4 18.2 9.5 24 9.5Z"/>
+          </svg>
+          使用 Google 登入
+        </button>
+
+        <p class="legal">繼續即表示你同意以 Email 建立知幾帳號；登入服務由 Supabase 提供。<br><a href="/">先返回知幾</a></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+(function () {
+  const AUTH_KEY = "liuyao.auth.v1";
+  let cfg = null;
+  let mode = "login";
+  let busy = false;
+
+  const $ = (s) => document.querySelector(s);
+  const setError = (msg) => {
+    const el = $("#formError");
+    el.textContent = msg || "";
+    el.classList.toggle("is-on", !!msg);
+    if (msg) {
+      const n = $("#formNotice");
+      n.textContent = "";
+      n.classList.remove("is-on");
+    }
+  };
+  const setNotice = (msg) => {
+    const el = $("#formNotice");
+    el.textContent = msg || "";
+    el.classList.toggle("is-on", !!msg);
+    if (msg) setError("");
+  };
+  const setBusy = (on) => {
+    busy = on;
+    $("#btnSubmit").disabled = on;
+    $("#btnGoogle").disabled = on;
+    $("#btnSubmit").textContent = on ? "處理中…" : (mode === "signup" ? "建立帳號" : "登入");
+  };
+
+  function saveSession(data, email) {
+    const session = {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || "",
+      expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+      user: { id: data.user && data.user.id, email: (data.user && data.user.email) || email || "" },
+    };
+    try { localStorage.setItem(AUTH_KEY, JSON.stringify(session)); } catch (e) {}
+    return session;
+  }
+
+  async function api(path, options) {
+    const headers = { apikey: cfg.anon_key, "content-type": "application/json" };
+    const res = await fetch(cfg.url + path, {
+      method: (options && options.method) || "POST",
+      headers,
+      body: options && options.body ? JSON.stringify(options.body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data.msg || data.error_description || data.message || data.error || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  function mapError(message) {
+    const text = String(message || "");
+    if (/Invalid login credentials/i.test(text)) return "Email 或密碼不正確";
+    if (/Email not confirmed/i.test(text)) return "請先到 Email 點擊確認信，再回來登入";
+    if (/already registered/i.test(text)) return "此 Email 已註冊，請直接登入";
+    if (/rate limit|too many/i.test(text)) return "嘗試次數過多，請稍後再試";
+    if (/Password should be/i.test(text)) return "密碼至少 6 位";
+    return text || "登入失敗，請再試一次";
+  }
+
+  async function userFromToken(token) {
+    try {
+      const res = await fetch(cfg.url + "/auth/v1/user", {
+        headers: { apikey: cfg.anon_key, Authorization: "Bearer " + token },
+      });
+      if (res.ok) return await res.json();
+    } catch (e) {}
+    return null;
+  }
+
+  async function finishHashSession() {
+    const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+    const token = hash.get("access_token");
+    if (!token) return false;
+    const user = await userFromToken(token);
+    saveSession({
+      access_token: token,
+      refresh_token: hash.get("refresh_token") || "",
+      expires_in: Number(hash.get("expires_in") || 3600),
+      user: user || undefined,
+    }, user && user.email);
+    history.replaceState(null, "", location.pathname + location.search);
+    return true;
+  }
+
+  function showSignedIn(session) {
+    $("#authPanel").style.display = "none";
+    $("#signedIn").classList.add("is-on");
+    $("#signedEmail").textContent = (session.user && session.user.email) || "已登入";
+  }
+
+  function setMode(next) {
+    mode = next;
+    const login = mode === "login";
+    $("#tabLogin").classList.toggle("is-on", login);
+    $("#tabSignup").classList.toggle("is-on", !login);
+    $("#tabLogin").setAttribute("aria-selected", String(login));
+    $("#tabSignup").setAttribute("aria-selected", String(!login));
+    $("#headTitle").textContent = login ? "登入知幾" : "建立帳號";
+    $("#headSub").textContent = login
+      ? "以 Email 或 Google 登入，繼續你的六爻解讀。"
+      : "建立帳號，即獲 10 題一次性額度。";
+    $("#btnSubmit").textContent = login ? "登入" : "建立帳號";
+    $("#password").autocomplete = login ? "current-password" : "new-password";
+    setError("");
+    setNotice("");
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !cfg) return;
+    const email = $("#email").value.trim();
+    const password = $("#password").value;
+    if (!email || !email.includes("@")) return setError("請輸入有效的 Email");
+    if (password.length < 6) return setError("密碼至少 6 位");
+
+    setBusy(true);
+    setError("");
+    try {
+      if (mode === "signup") {
+        const data = await api("/auth/v1/signup", { body: { email, password } });
+        if (data.access_token) {
+          saveSession(data, email);
+          location.replace("/");
+          return;
+        }
+        setNotice("確認信已寄出。請到 Email 點擊連結後，回來登入。");
+      } else {
+        const data = await api("/auth/v1/token?grant_type=password", {
+          body: { email, password },
+        });
+        saveSession(data, email);
+        location.replace("/");
+        return;
+      }
+    } catch (e) {
+      setError(mapError(e.message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function google() {
+    if (!cfg || busy) return;
+    const redirect = location.origin + "/login.html";
+    location.href = cfg.url + "/auth/v1/authorize?provider=google&redirect_to="
+      + encodeURIComponent(redirect);
+  }
+
+  async function init() {
+    try {
+      const res = await fetch("/api/auth/config");
+      const data = await res.json();
+      cfg = data.auth || null;
+    } catch (e) {
+      cfg = null;
+    }
+    if (!cfg) {
+      setError("登入服務未設定，請先設定 SUPABASE_URL／SUPABASE_ANON_KEY");
+      $("#btnSubmit").disabled = true;
+      $("#btnGoogle").disabled = true;
+      return;
+    }
+
+    let existing = null;
+    try { existing = JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch (e) {}
+
+    if (await finishHashSession()) {
+      location.replace("/");
+      return;
+    }
+
+    if (existing && existing.access_token) {
+      showSignedIn(existing);
+      return;
+    }
+  }
+
+  $("#tabLogin").addEventListener("click", () => setMode("login"));
+  $("#tabSignup").addEventListener("click", () => setMode("signup"));
+  $("#authForm").addEventListener("submit", submit);
+  $("#btnGoogle").addEventListener("click", google);
+  $("#btnEye").addEventListener("click", () => {
+    const input = $("#password");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    $("#btnEye").setAttribute("aria-pressed", String(show));
+    $("#btnEye").setAttribute("aria-label", show ? "隱藏密碼" : "顯示密碼");
+  });
+  $("#btnSignOut").addEventListener("click", () => {
+    try { localStorage.removeItem(AUTH_KEY); } catch (e) {}
+    location.reload();
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

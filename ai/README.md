@@ -83,6 +83,7 @@ bash ai/start.sh
 
 - **未登入**：每日 1 題。以簽名 cookie（`ly_guest`）記錄當日用量，換日重置。
 - **已登入**：每日 1 題 + **一次性 10 題**。額度存在 Supabase `user_metadata`，登入後第一次查詢額度時發放；10 題用完後，隔日仍有 1 題免費。
+- 登入頁在 `/login.html`（`noindex`），提供 Email／密碼與 Google 登入，沒有 Apple；登入後回到 `/`。
 - 登入由瀏覽器直接呼叫 Supabase Auth（Email／密碼），後端以 `/auth/v1/user` 驗證 access token；額度更新使用使用者自己的 token，不需要 service role key。
 
 環境變數（本機放 `.env`）：
@@ -95,7 +96,7 @@ LIUYAO_QUOTA_SECRET=一段隨機字串
 SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 ```
 
-Supabase 後台請確認 **Authentication → Providers → Email** 已開啟；若保留 Email confirmation，註冊後要先收確認信，並把 **Site URL** 設為實際網址。
+Supabase 後台請確認 **Authentication → Providers → Email** 與 **Google** 已開啟；若保留 Email confirmation，註冊後要先收確認信，並把 **Site URL** 與 Google 的 **Redirect URLs** 設為實際網址（本機例：`http://127.0.0.1:8848/login.html`）。
 
 > 訪客額度靠 cookie，清除 cookie 可以重置；登入額度存在 `user_metadata`，使用者可用自己的 token 修改。兩者都適合入門防護；若要嚴格防止自行加額度／換裝置重複領取，需另接資料庫表（service role）或 Upstash／Vercel KV。
 
