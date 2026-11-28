@@ -37,7 +37,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(HERE))
 
-from liuyao_ai import billing, divination, knowledge, llm, prompt  # noqa: E402
+from liuyao_ai import accounts, billing, divination, knowledge, llm, prompt  # noqa: E402
 
 WEB_DIR = HERE / "web"
 HOST = os.environ.get("LIUYAO_HOST", "127.0.0.1")
@@ -184,8 +184,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _json(self, obj, status: int = 200) -> None:
-        self._send(status, _json_bytes(obj), "application/json; charset=utf-8")
+    def _json(self, obj, status: int = 200, extra: dict | None = None) -> None:
+        self._send(status, _json_bytes(obj), "application/json; charset=utf-8", extra)
 
     def _error(self, message: str, status: int = 400) -> None:
         self._json({"ok": False, "error": message}, status)
@@ -202,12 +202,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # —— SSE ——
 
-    def _sse_start(self) -> None:
+    def _sse_start(self, extra_headers: dict | None = None) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")
         self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.close_connection = True
 
@@ -259,6 +261,10 @@ class Handler(BaseHTTPRequestHandler):
                     "docs_indexed": len(kb.doc_texts),
                     "llm": cfg.public(),
                 })
+            if path == "/api/auth/config":
+                return self._json({"ok": True, "auth": accounts.public_config()})
+            if path == "/api/quota":
+                return self._handle_quota()
             if path == "/api/providers":
                 return self._json({"ok": True, "providers": llm.provider_catalog()})
             if path == "/api/settings":
@@ -308,6 +314,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(f"伺服器錯誤：{type(e).__name__} {e}", 500)
 
     # —— 各端點實作 ——
+
+    def _bearer_token(self) -> str:
+        raw = self.headers.get("Authorization") or ""
+        if raw.lower().startswith("bearer "):
+            return raw[7:].strip()
+        return ""
+
+    def _guest_cookie(self) -> str:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            if "=" in part:
+                key, value = part.strip().split("=", 1)
+                if key == accounts.GUEST_COOKIE:
+                    return value
+        return ""
+
+    def _cookie_secure(self) -> bool:
+        return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+
+    def _handle_quota(self) -> None:
+        try:
+            quota, cookie = accounts.check(
+                self._bearer_token(), self._guest_cookie(), consume=False)
+        except accounts.AuthError as e:
+            return self._json({
+                "ok": False, "error": str(e), "need_login": True,
+            }, 401)
+        except accounts.QuotaError as e:
+            return self._json({"ok": False, "error": str(e)}, 503)
+        extra = {}
+        if cookie:
+            extra["Set-Cookie"] = accounts.set_cookie_header(
+                cookie, secure=self._cookie_secure())
+        return self._json({"ok": True, "quota": quota}, extra=extra)
 
     def _handle_settings(self) -> None:
         body = self._read_json()
@@ -442,8 +482,33 @@ class Handler(BaseHTTPRequestHandler):
                 "need_settings": True,
             }, 428)
 
+        try:
+            quota, new_cookie = accounts.check(
+                self._bearer_token(), self._guest_cookie(), consume=True)
+        except accounts.AuthError as e:
+            return self._json({
+                "ok": False, "error": str(e), "need_login": True,
+            }, 401)
+        except accounts.QuotaError as e:
+            return self._json({"ok": False, "error": str(e)}, 503)
+
+        if not quota.get("allowed"):
+            message = ("今日 1 題免費額度已用完。登入可獲 10 題一次性額度。"
+                       if quota.get("needs_login")
+                       else "額度已用完。請明日再來，或查看方案。")
+            return self._json({
+                "ok": False,
+                "error": message,
+                "need_login": bool(quota.get("needs_login")),
+                "quota": quota,
+            }, 402)
+
         bundle = prompt.build_prompt(board, question, mode=mode)
-        self._sse_start()
+        extra_headers = {}
+        if new_cookie:
+            extra_headers["Set-Cookie"] = accounts.set_cookie_header(
+                new_cookie, secure=self._cookie_secure())
+        self._sse_start(extra_headers)
         self._sse("board", board)
         self._sse("meta", {
             "provider": cfg.spec["label"],

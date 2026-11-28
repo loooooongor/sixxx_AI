@@ -27,7 +27,7 @@ for _p in (ROOT / "src", HERE):
 
 from flask import Flask, Response, jsonify, request, send_from_directory  # noqa: E402
 
-from liuyao_ai import billing, divination, knowledge, llm, prompt  # noqa: E402
+from liuyao_ai import accounts, billing, divination, knowledge, llm, prompt  # noqa: E402
 from server import WEB_DIR, board_from_body, parse_when  # noqa: E402
 
 app = Flask(__name__, static_folder=None)
@@ -223,6 +223,39 @@ def glossary():
     return jsonify({"ok": True, "glossary": knowledge.get_glossary()})
 
 
+@app.get("/api/auth/config")
+def auth_config():
+    return jsonify({"ok": True, "auth": accounts.public_config()})
+
+
+def _bearer_token() -> str:
+    raw = request.headers.get("Authorization", "")
+    if raw.lower().startswith("bearer "):
+        return raw[7:].strip()
+    return ""
+
+
+def _cookie_secure() -> bool:
+    return (request.headers.get("X-Forwarded-Proto", "") == "https"
+            or request.is_secure)
+
+
+@app.get("/api/quota")
+def quota_status():
+    try:
+        quota, cookie = accounts.check(
+            _bearer_token(), request.cookies.get(accounts.GUEST_COOKIE), consume=False)
+    except accounts.AuthError as e:
+        return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
+    except accounts.QuotaError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    resp = jsonify({"ok": True, "quota": quota})
+    if cookie:
+        resp.set_cookie(accounts.GUEST_COOKIE, cookie, max_age=accounts.COOKIE_MAX_AGE,
+                        httponly=True, samesite="Lax", secure=_cookie_secure())
+    return resp
+
+
 @app.get("/api/stripe/session")
 def stripe_session():
     session_id = request.args.get("session_id", "")
@@ -306,7 +339,29 @@ def read():
             "need_settings": True,
         }), 428
     mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
-    return _sse(_read_events(board, question, source, mode))
+    try:
+        quota, new_cookie = accounts.check(
+            _bearer_token(), request.cookies.get(accounts.GUEST_COOKIE), consume=True)
+    except accounts.AuthError as e:
+        return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
+    except accounts.QuotaError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    if not quota.get("allowed"):
+        message = ("今日 1 題免費額度已用完。登入可獲 10 題一次性額度。"
+                   if quota.get("needs_login")
+                   else "額度已用完。請明日再來，或查看方案。")
+        return jsonify({
+            "ok": False,
+            "error": message,
+            "need_login": bool(quota.get("needs_login")),
+            "quota": quota,
+        }), 402
+    resp = _sse(_read_events(board, question, source, mode))
+    if new_cookie:
+        resp.set_cookie(accounts.GUEST_COOKIE, new_cookie,
+                        max_age=accounts.COOKIE_MAX_AGE, httponly=True,
+                        samesite="Lax", secure=_cookie_secure())
+    return resp
 
 
 @app.post("/api/followup")

@@ -122,6 +122,309 @@ const ZHI_WX = {
 let termPop = null;
 let toastTimer = 0;
 
+/* ───────────── 登入與每日額度 ───────────── */
+
+const AUTH_KEY = "liuyao.auth.v1";
+let authCfg = null;        // { url, anon_key }
+let authSession = null;    // { access_token, refresh_token, expires_at, user }
+let quota = null;          // 後端回傳的額度狀態
+let authMode = "login";
+
+function loadAuthSession() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
+    if (raw && raw.access_token) authSession = raw;
+  } catch {
+    authSession = null;
+  }
+}
+
+function saveAuthSession(session) {
+  authSession = session;
+  try {
+    localStorage.setItem(AUTH_KEY, JSON.stringify(session));
+  } catch (e) {
+    console.warn("無法儲存登入狀態", e);
+  }
+}
+
+function clearAuthSession() {
+  authSession = null;
+  try { localStorage.removeItem(AUTH_KEY); } catch { /* 忽略 */ }
+}
+
+async function sbFetch(path, { method = "GET", body = null, token = null } = {}) {
+  if (!authCfg) throw new Error("登入服務未設定");
+  const headers = {
+    "content-type": "application/json",
+    apikey: authCfg.anon_key,
+    Authorization: `Bearer ${token || authCfg.anon_key}`,
+  };
+  const res = await fetch(authCfg.url + path, {
+    method,
+    headers,
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data.msg || data.error_description || data.message || data.error
+      || `HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function ensureAuthSession() {
+  if (!authSession) return null;
+  if (!authCfg) return authSession;
+  if (Date.now() < (authSession.expires_at || 0) - 60_000) return authSession;
+  if (!authSession.refresh_token) {
+    clearAuthSession();
+    return null;
+  }
+  try {
+    const data = await sbFetch("/auth/v1/token?grant_type=refresh_token", {
+      method: "POST",
+      body: { refresh_token: authSession.refresh_token },
+    });
+    saveAuthSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || authSession.refresh_token,
+      expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+      user: data.user
+        ? { id: data.user.id, email: data.user.email }
+        : authSession.user,
+    });
+    return authSession;
+  } catch {
+    clearAuthSession();
+    return null;
+  }
+}
+
+async function authHeaders() {
+  const session = await ensureAuthSession();
+  return session ? { Authorization: `Bearer ${session.access_token}` } : {};
+}
+
+async function initAuth() {
+  loadAuthSession();
+  try {
+    const res = await api("/api/auth/config");
+    authCfg = res.auth || null;
+  } catch {
+    authCfg = null;
+  }
+  await ensureAuthSession();
+  await refreshQuota();
+}
+
+async function refreshQuota() {
+  try {
+    const res = await api("/api/quota");
+    quota = res.quota || null;
+  } catch (e) {
+    if (e.status === 401) {
+      clearAuthSession();
+      quota = null;
+      try {
+        const res = await api("/api/quota");
+        quota = res.quota || null;
+      } catch {
+        /* 以訪客身分也讀不到時，保持隱藏 */
+      }
+    } else if (e.status === 503) {
+      quota = null;
+    }
+  }
+  renderQuota();
+  renderAuthState();
+  renderAuthPanels();
+}
+
+function renderQuota() {
+  const pill = $("#quotaPill");
+  if (!pill) return;
+  if (!quota) {
+    pill.hidden = true;
+    return;
+  }
+  pill.hidden = false;
+  pill.classList.toggle("is-warn", !quota.remaining);
+  if (quota.logged_in) {
+    pill.textContent = quota.remaining > 0
+      ? `今日可用 ${quota.remaining} 題`
+      : "額度已用完";
+    pill.title = `免費 ${quota.free_remaining} 題 · 一次性 ${quota.credits} 題`;
+  } else {
+    pill.textContent = quota.remaining > 0
+      ? "今日 1 題免費"
+      : "今日免費額度用完 · 登入多 10 題";
+    pill.title = "未登入每日 1 題；登入可獲 10 題一次性額度";
+  }
+}
+
+function renderAuthState() {
+  const label = $("#accountLabel");
+  const state = $("#acctState");
+  if (!label || !state) return;
+  if (authSession) {
+    const email = authSession.user && authSession.user.email || "帳號";
+    label.textContent = email.split("@")[0];
+    state.textContent = quota ? `${quota.remaining} 題` : "已登入";
+  } else {
+    label.textContent = "登入";
+    state.textContent = "領 10 題";
+  }
+}
+
+function renderAuthPanels() {
+  const out = $("#authLoggedOut");
+  const inn = $("#authLoggedIn");
+  if (!out || !inn) return;
+  out.hidden = !!authSession;
+  inn.hidden = !authSession;
+  if (authSession) {
+    const email = authSession.user && authSession.user.email || "已登入";
+    $("#authWho").textContent = email;
+    $("#authQuota").innerHTML = quota
+      ? `今日免費：<strong>${quota.free_remaining}</strong> 題<br>一次性額度：<strong>${quota.credits}</strong> 題`
+      : "正在讀取額度…";
+  } else {
+    $("#btnAuthSubmit").textContent = authMode === "signup" ? "註冊" : "登入";
+    $("#authNote").textContent = authMode === "signup"
+      ? "註冊後請到 Email 收確認信，再回來登入。"
+      : "登入後會獲得 10 題一次性額度；未登入每日可免費問 1 題。";
+    $("#authPassword").autocomplete = authMode === "signup" ? "new-password" : "current-password";
+  }
+}
+
+function setAuthMode(mode) {
+  authMode = mode === "signup" ? "signup" : "login";
+  $$("#authMode .seg-btn").forEach((b) => {
+    b.classList.toggle("is-on", b.dataset.authMode === authMode);
+  });
+  $("#authError").hidden = true;
+  renderAuthPanels();
+}
+
+async function openAuth() {
+  if (!authCfg) {
+    try {
+      const res = await api("/api/auth/config");
+      authCfg = res.auth || null;
+    } catch {
+      authCfg = null;
+    }
+  }
+  if (!authCfg) {
+    toast("登入服務未設定，請先設定 SUPABASE_URL／SUPABASE_ANON_KEY");
+    return;
+  }
+  if (!$("#settingsSheet").hidden) closeSettings();
+  $("#authError").hidden = true;
+  $("#authBackdrop").hidden = false;
+  $("#authSheet").hidden = false;
+  renderAuthPanels();
+  setTimeout(() => $("#authEmail")?.focus(), 40);
+}
+
+function closeAuth() {
+  const sheet = $("#authSheet");
+  if (sheet) sheet.hidden = true;
+  const backdrop = $("#authBackdrop");
+  if (backdrop) backdrop.hidden = true;
+}
+
+function authError(message) {
+  const el = $("#authError");
+  if (!el) return;
+  el.textContent = message;
+  el.hidden = !message;
+}
+
+function authErrorMessage(message) {
+  const text = String(message || "");
+  if (/Invalid login credentials/i.test(text)) return "Email 或密碼不正確";
+  if (/Email not confirmed/i.test(text)) return "請先到 Email 點擊確認信，再回來登入";
+  if (/already registered/i.test(text)) return "此 Email 已註冊，請直接登入";
+  if (/rate limit|too many/i.test(text)) return "嘗試次數過多，請稍後再試";
+  if (/Password should be/i.test(text)) return "密碼至少 6 位";
+  return text || "登入失敗，請再試一次";
+}
+
+async function submitAuth() {
+  if (!authCfg) return authError("登入服務未設定");
+  const email = $("#authEmail").value.trim();
+  const password = $("#authPassword").value;
+  if (!email || !email.includes("@")) return authError("請輸入有效的 Email");
+  if (password.length < 6) return authError("密碼至少 6 位");
+
+  const btn = $("#btnAuthSubmit");
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "處理中…";
+  authError("");
+  try {
+    if (authMode === "signup") {
+      const data = await sbFetch("/auth/v1/signup", {
+        method: "POST",
+        body: { email, password },
+      });
+      if (data.access_token) {
+        saveAuthSession({
+          access_token: data.access_token,
+          refresh_token: data.refresh_token || "",
+          expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+          user: { id: data.user?.id, email: data.user?.email || email },
+        });
+        await refreshQuota();
+        closeAuth();
+        toast("註冊成功，已獲 10 題額度");
+      } else {
+        $("#authNote").textContent = "確認信已寄出，請到 Email 點擊連結後回來登入。";
+      }
+    } else {
+      const data = await sbFetch("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        body: { email, password },
+      });
+      saveAuthSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token || "",
+        expires_at: Date.now() + (data.expires_in || 3600) * 1000,
+        user: { id: data.user?.id, email: data.user?.email || email },
+      });
+      await refreshQuota();
+      closeAuth();
+      toast("已登入");
+    }
+  } catch (e) {
+    authError(authErrorMessage(e.message));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+    renderAuthPanels();
+  }
+}
+
+async function logoutAuth() {
+  const old = authSession;
+  clearAuthSession();
+  quota = null;
+  renderQuota();
+  renderAuthState();
+  renderAuthPanels();
+  closeAuth();
+  toast("已登出");
+  if (old && authCfg) {
+    sbFetch("/auth/v1/logout", { method: "POST", token: old.access_token }).catch(() => {});
+  }
+  await refreshQuota();
+}
+
 /* ───────────── 小工具 ───────────── */
 
 function esc(s) {
@@ -161,13 +464,21 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove("is-on"), 2000);
 }
 
-async function api(path, opts) {
+async function api(path, opts = {}) {
+  const headers = { "content-type": "application/json", ...(await authHeaders()) };
   const res = await fetch(path, {
-    headers: { "content-type": "application/json" },
     ...opts,
+    headers: { ...headers, ...(opts.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok && !data.error) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    err.needLogin = !!data.need_login;
+    if (res.status === 401 || res.status === 402) throw err;
+    if (!data.error) throw err;
+  }
   return data;
 }
 
@@ -281,6 +592,7 @@ function boot() {
   $("#prompt").placeholder = "寫下所問何事…";
 
   loadServerInfo();
+  initAuth();
 }
 
 async function loadServerInfo() {
@@ -331,6 +643,17 @@ function renderLlmState() {
 
 function bindEvents() {
   $("#btnNew").addEventListener("click", resetChat);
+  $("#btnAccount").addEventListener("click", openAuth);
+  $("#btnCloseAuth").addEventListener("click", closeAuth);
+  $("#authBackdrop").addEventListener("click", closeAuth);
+  $("#btnAuthSubmit").addEventListener("click", submitAuth);
+  $("#btnLogout").addEventListener("click", logoutAuth);
+  $$("#authMode .seg-btn").forEach((b) => {
+    b.addEventListener("click", () => setAuthMode(b.dataset.authMode));
+  });
+  $("#authPassword").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitAuth(); }
+  });
   $("#btnSettings").addEventListener("click", openSettings);
   $("#btnCloseSettings").addEventListener("click", closeSettings);
   $("#sheetBackdrop").addEventListener("click", closeSettings);
@@ -393,6 +716,7 @@ function bindEvents() {
     if (e.key !== "Escape") return;
     if (termPop) termPop.hidden = true;
     if (!$("#settingsSheet").hidden) closeSettings();
+    if ($("#authSheet") && !$("#authSheet").hidden) closeAuth();
     closeNav();
   });
 
@@ -674,6 +998,7 @@ async function streamRead(board, question) {
         S.answer = acc;
         persistAnswer();
         updateHeader();
+        refreshQuota();
         scrollBottom(false);
       },
     });
@@ -688,7 +1013,11 @@ async function streamRead(board, question) {
     const err = document.createElement("div");
     err.className = "err-box";
     err.innerHTML = esc(e.message || String(e));
-    if (e.needSettings || /API key|金鑰|設定/.test(e.message || "")) {
+    if (e.needLogin) {
+      err.innerHTML += '<div class="err-actions"><button class="btn-outline" type="button">登入領取 10 題</button></div>';
+      const btn = $(".err-actions button", err);
+      if (btn) btn.addEventListener("click", openAuth);
+    } else if (e.needSettings || /API key|金鑰|設定/.test(e.message || "")) {
       err.innerHTML += '<div class="err-actions"><button class="btn-outline" type="button">前往設定</button></div>';
       const btn = $(".err-actions button", err);
       if (btn) btn.addEventListener("click", openSettings);
@@ -710,15 +1039,23 @@ function sameCast(a, b) {
 }
 
 function ssePost(path, body, handlers) {
-  return fetch(path, {
+  return authHeaders().then((auth) => fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...auth },
     body: JSON.stringify(body),
-  }).then(async (res) => {
+  })).then(async (res) => {
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
       err.needSettings = !!data.need_settings;
+      err.needLogin = !!data.need_login;
+      err.quota = data.quota || null;
+      if (data.quota) {
+        quota = data.quota;
+        renderQuota();
+        renderAuthState();
+      }
       throw err;
     }
     if (!res.body) throw new Error("此瀏覽器不支援串流回應。");
@@ -1216,6 +1553,7 @@ function openSettings() {
     toast("伺服器未連線，無法開啟設定");
     return;
   }
+  if ($("#authSheet") && !$("#authSheet").hidden) closeAuth();
   syncSettingsForm();
   const err = $("#sheetError");
   if (err) err.hidden = true;

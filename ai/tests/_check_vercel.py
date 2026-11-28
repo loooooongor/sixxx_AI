@@ -91,6 +91,24 @@ for path in ("/api/providers", "/api/glossary", "/api/settings"):
     r = Client(flask_app).get(path)
     check(f"{path} 200", r.status_code, 200)
 
+r = Client(flask_app).get("/api/auth/config")
+check("auth/config 200", r.status_code, 200)
+check("auth config 不含 secret", "sb_secret" not in r.get_data(as_text=True), True)
+r = Client(flask_app).get("/api/quota")
+check("quota 200", r.status_code, 200)
+check("訪客每日額度", json.loads(r.get_data(as_text=True))["quota"]["remaining"], 1)
+
+from liuyao_ai import accounts as account_mod  # noqa: E402
+used = account_mod.guest_cookie_value(account_mod._today(), 1)
+client = Client(flask_app)
+client.set_cookie(account_mod.GUEST_COOKIE, used)
+r = client.post(
+    "/api/read",
+    json={"board": data.get("board"), "question": "配額測試", "detail": "concise"},
+)
+check("訪客額度用完回 402", r.status_code, 402)
+check("402 提示登入", json.loads(r.get_data(as_text=True)).get("need_login"), True)
+
 r = Client(flask_app).get("/")
 check("首頁 200", r.status_code, 200)
 check("首頁有品牌", "知幾" in r.get_data(as_text=True), True)

@@ -1858,3 +1858,38 @@ input[type="range"]::-webkit-slider-thumb {
   .seo h1 { font-size: 24px; }
   .seo h2 { font-size: 18px; margin-top: 34px; }
 }
+
+/* ── 登入／額度 ── */
+.acct-state {
+  margin-left: auto;
+  font-size: 9.5px; letter-spacing: .08em;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.quota-pill {
+  margin-right: auto;
+  font-size: 10.5px; letter-spacing: .04em;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.quota-pill.is-warn { color: var(--accent); }
+.auth-tabs { margin-bottom: 16px; }
+.auth-submit { width: 100%; margin-top: 12px; }
+.auth-legal {
+  margin-top: 10px;
+  font-size: 10.5px; line-height: 1.7;
+  color: var(--ink-4);
+}
+.auth-who {
+  font-size: 13px; color: var(--ink);
+  margin-bottom: 10px;
+}
+.auth-quota {
+  padding: 12px 14px;
+  background: #faf9f7;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12.5px; line-height: 1.8;
+  color: var(--ink-2);
+}
+.auth-logout { width: 100%; margin-top: 16px; }

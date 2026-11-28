@@ -1,5 +1,8 @@
 ai/.tmp/
 ai/config/*.json
+.env
+.env.*
+ai/.env
 **/__pycache__/
 **/*.pyc
 .pytest_cache/

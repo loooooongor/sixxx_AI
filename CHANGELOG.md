@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **登入與額度（Supabase）**: 首頁新增登入／註冊面板、帳號狀態與額度提示。未登入每日 1 題（簽名 cookie）；登入後每日 1 題 + 一次性 10 題（Supabase `user_metadata`）。後端新增 `GET /api/auth/config`、`GET /api/quota`，`/api/read` 會回 402 `need_login` 並附額度；前端收到後顯示「登入領取 10 題」按鈕。環境變數 `SUPABASE_URL`、`SUPABASE_ANON_KEY`、`LIUYAO_QUOTA_SECRET` 只放 `.env`／Vercel 環境變數；`.vercelignore` 已排除 `.env`。
 - **Engine（三合局補全：內卦／外卦三合局）**: 限**初+三爻**或**四+上爻皆明動**，取兩動爻的「原支＋變支」共四支，任三支成局且**動支、變支並見**，方論內／外卦三合局；二、五爻動不成局，靜爻（含暗動）不能頂替明動。缺支由變爻補出者，原「虛合待填實」升為**實成之局**（新增 `Board.sanhe_local`）。
 - **Engine（暗動）**: 暗動收斂為三條件——**靜爻／日辰六沖／旺相**；並新增「靜爻不旺但**得明動之爻生助**，逢日沖亦作暗動」一途（`Line.dark_move_reason`、`dark_move_via`）。動爻被日沖只論「動而愈動／沖散」，不再誤判暗動。
 - **Reference docs**: `references/12-應期與應驗.md` — 應期多通道交叉定位與置信度分級、化出之支三重身份（"退而得合"辨析）、應驗分層核對、驗卦覆盤循環（事前斷語/事後補釋證據分級）。`references/13-象意解讀.md` — **全要素象意體系**：七層象源（五行五性、關係、狀態、爻位、天時、卦象、六神）一套語法「**象核 × 域 × 角色**」同象異讀；象核×域速查表、旺相休囚死的處境象、十二長生的生命週期象、間爻=中間人象、月建日辰天時象、多象同向與層間互校、同盤異占遷移示範。均以驗證卦例（地澤臨之復）匿名貫穿。

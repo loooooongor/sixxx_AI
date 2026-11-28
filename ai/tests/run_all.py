@@ -42,6 +42,7 @@ ITEMS = {
     "api": ([sys.executable, str(HERE / "_check_api.py")], True, "API 端到端"),
     "wsgi": ([sys.executable, str(HERE / "_check_wsgi.py")], False, "Vercel WSGI"),
     "billing": ([sys.executable, str(HERE / "_check_billing.py")], False, "Stripe Billing"),
+    "accounts": ([sys.executable, str(HERE / "_check_accounts.py")], False, "登入額度"),
     "vercel": ([sys.executable, str(HERE / "_check_vercel.py")], False, "Vercel 入口"),
     "stream": ([sys.executable, str(HERE / "_check_stream.py")], True, "SSE 串流"),
 }
