@@ -48,6 +48,7 @@ DOC_TOPICS: dict[str, str] = {
     "10": "卦變 反吟 伏吟 生克 墓絕 反覆",
     "12": "應期 應驗 時間窗 值日 填實 沖墓 當令 多通道 分層",
     "13": "象意 取象 同象異讀 七層象源 象核 六神 爻位",
+    "14": "飛神 伏神 飛伏 出伏 伏藏",
 }
 
 #: 卦盤象 → 應該載入的冊別（依判定結果動態組 prompt 用）
@@ -69,6 +70,8 @@ SIGN_TO_DOCS: dict[str, list[str]] = {
     "反吟": ["10"],
     "伏吟": ["10"],
     "卦變": ["10"],
+    "伏神": ["14"],
+    "飛神": ["14"],
     "應期": ["12"],
     "象意": ["13"],
     "用神": ["02"],
@@ -186,12 +189,12 @@ class KnowledgeBase:
         return [s for _, s in scored[:top_k]]
 
     def sections_for_board(self, board: dict, question: str,
-                           max_docs: int = 4) -> list[str]:
+                           max_docs: int = 5) -> list[str]:
         """依卦盤出現的象 + 占問，挑出最相關的幾冊。
 
-        作法：每冊給一個「基礎優先度」，再依卦盤實際出現的象加分，
-        取分數最高者；同時保證「用神(02)」與「動靜暗破(04)」兩冊入選
-        （因為任何一卦都要取用神、都要看動靜空破）。
+        作法：每冊給一個「基礎優先度」，再依卦盤實際出現的象及占問
+        關鍵詞加分；同時保證用神(02)、動靜暗破(04)、旺衰(03)入選，
+        有伏神時再保證飛神伏神(14)。
         """
         # 基礎優先度：愈核心愈高
         base = {
@@ -205,11 +208,12 @@ class KnowledgeBase:
             "10": 1.5,   # 卦變反伏
             "12": 2.5,   # 應期
             "13": 2.0,   # 象意
+            "14": 2.0,   # 飛神伏神（有伏神時再加權）
             "08": 1.0,   # 步驟（精華已在 SKILL）
         }
         score = dict(base)
 
-        # 依卦盤的象加分
+        # 依卦盤出現的象加分
         tags: set[str] = set()
         for ln in board.get("lines", []):
             tags.update(ln.get("tags", []))
@@ -229,10 +233,24 @@ class KnowledgeBase:
             tags.add("伏吟")
         if board.get("changed_hexagram"):
             tags.add("卦變")
+        if board.get("yongshen_fu"):
+            tags.add("伏神")
 
         for tag in tags:
             for doc in SIGN_TO_DOCS.get(tag, []):
                 score[doc] = score.get(doc, 0.0) + 2.5
+
+        # 依占問語意加分：用既有的小節檢索，讓不同問題選到不同冊別
+        if question:
+            question_docs: set[str] = set()
+            for section in self.search(question, top_k=10):
+                question_docs.add(section.doc.split("-")[0])
+            for doc in question_docs:
+                score[doc] = score.get(doc, 0.0) + 2.0
+            # 描述型占問（猜物、問來意、問對方特徵）以象意取象為主
+            if any(hint in question for hint in
+                   ("猜", "物品", "東西", "在哪", "來意", "長相", "性格", "是什麼", "甚麼東西")):
+                score["13"] = score.get("13", 0.0) + 3.5
 
         # 應期與象意是解讀收尾必備，給保底分數
         score["12"] = max(score.get("12", 0), 2.5)
@@ -244,10 +262,15 @@ class KnowledgeBase:
         )
 
         chosen: list[str] = []
-        # 保證核心兩冊
-        for must in ("02", "04"):
-            if must in ranked and must not in chosen:
-                chosen.append(must)
+        # 保證核心三冊；有伏神時再保證 14
+        must = ["02", "04", "03"]
+        if "伏神" in tags:
+            must.append("14")
+        for doc in must:
+            if len(chosen) >= max_docs:
+                break
+            if doc not in chosen:
+                chosen.append(doc)
         for d in ranked:
             if len(chosen) >= max_docs:
                 break
@@ -262,7 +285,7 @@ class KnowledgeBase:
 
     def build_context(self, board: dict, question: str,
                       per_doc_chars: int = 3000,
-                      max_docs: int = 4) -> str:
+                      max_docs: int = 5) -> str:
         """組出給 LLM 的知識庫上下文（含 SKILL 方法論摘要 + 相關章節）。"""
         parts: list[str] = []
 
@@ -279,6 +302,7 @@ class KnowledgeBase:
             if not text:
                 continue
             body = _trim_doc(text, per_doc_chars)
+            body = _drop_long_sheng(body)
             parts.append(f"## 技法參考：{doc}\n\n{body}")
 
         return "\n\n---\n\n".join(parts)
@@ -300,6 +324,27 @@ def _extract_skill_core(skill: str) -> str:
     if not out:                      # 結構不同的話退回全文前 6000 字
         return skill[:6000]
     return "\n\n".join(out)
+
+
+def _drop_long_sheng(text: str) -> str:
+    """移除「十二長生」章節；本專案不以十二長生論斷，避免知識庫與提示規則衝突。"""
+    out: list[str] = []
+    skip_level = 0
+    for line in text.splitlines():
+        m = re.match(r"^(#{1,4})\s+", line)
+        if m:
+            level = len(m.group(1))
+            if skip_level and level <= skip_level:
+                skip_level = 0
+            if skip_level:
+                continue
+            if "十二長生" in line or "長生" in line:
+                skip_level = level
+                continue
+        if skip_level:
+            continue
+        out.append(line)
+    return "\n".join(out)
 
 
 def _trim_doc(text: str, limit: int) -> str:

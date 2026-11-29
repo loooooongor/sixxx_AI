@@ -43,7 +43,8 @@ ITEMS = {
     "wsgi": ([sys.executable, str(HERE / "_check_wsgi.py")], False, "Vercel WSGI"),
     "billing": ([sys.executable, str(HERE / "_check_billing.py")], False, "Stripe Billing"),
     "accounts": ([sys.executable, str(HERE / "_check_accounts.py")], False, "登入額度"),
-    "vercel": ([sys.executable, str(HERE / "_check_vercel.py")], False, "Vercel 入口"),
+    "knowledge": ([sys.executable, str(HERE / "_check_knowledge.py")], False, "知識庫選冊"),
+    "vercel": ([sys.executable, str(HERE / "_check_vercel.py")], False, "Vercel 入口與 SEO"),
     "stream": ([sys.executable, str(HERE / "_check_stream.py")], True, "SSE 串流"),
 }
 

@@ -108,7 +108,9 @@ const HEXAGRAM_NAMES = {
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
-const HISTORY_KEY = "liuyao.history.v1";
+const HISTORY_KEY = "liuyao.history";           // 固定 key，不再因版本改名
+const HISTORY_LEGACY_KEYS = ["liuyao.history.v1"];
+const HISTORY_BACKUP_KEY = "liuyao.history.backup.v1";
 const PREFS_KEY = "liuyao.prefs.v1";
 const MAX_HISTORY = 40;
 const DEFAULT_HINT = "Enter 送出　·　Shift + Enter 換行";
@@ -1763,22 +1765,75 @@ async function clearKey() {
    占問紀錄（localStorage）
    ═══════════════════════════════════════════════════════════════ */
 
-function loadHistory() {
+function readHistoryList(key) {
   try {
-    S.history = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-    if (!Array.isArray(S.history)) S.history = [];
+    const value = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(value) ? value : [];
   } catch {
+    return [];
+  }
+}
+
+function mergeHistoryLists(lists) {
+  const seen = new Set();
+  const merged = [];
+  for (const list of lists) {
+    for (const item of list) {
+      if (!item || !item.board || !item.board.hexagram) continue;
+      const id = item.id || `${item.board.hexagram}-${item.at || ""}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      merged.push(item);
+    }
+  }
+  const time = (item) => {
+    const digits = String(item.id || "").replace(/\D/g, "");
+    return digits ? Number(digits) : 0;
+  };
+  merged.sort((a, b) => time(b) - time(a));
+  return merged.slice(0, MAX_HISTORY);
+}
+
+function migrateHistory() {
+  const stable = readHistoryList(HISTORY_KEY);
+  const legacy = HISTORY_LEGACY_KEYS.flatMap((key) => readHistoryList(key));
+  if (!stable.length && legacy.length) {
+    try {
+      if (!localStorage.getItem(HISTORY_BACKUP_KEY)) {
+        const raw = localStorage.getItem(HISTORY_LEGACY_KEYS[0]);
+        if (raw) localStorage.setItem(HISTORY_BACKUP_KEY, raw);
+      }
+    } catch {
+      /* 備份失敗不影響主流程 */
+    }
+  }
+  const merged = mergeHistoryLists([stable, legacy]);
+  if (merged.length) {
+    S.history = merged;
+    saveHistory();
+  } else {
     S.history = [];
   }
+}
+
+function loadHistory() {
+  migrateHistory();
   S.history = S.history.filter((h) => h && h.board && h.board.hexagram);
   renderHistory();
 }
 
 function saveHistory() {
+  const payload = JSON.stringify(S.history.slice(0, MAX_HISTORY));
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(S.history.slice(0, MAX_HISTORY)));
+    localStorage.setItem(HISTORY_KEY, payload);
   } catch (e) {
     console.warn("無法寫入本機紀錄", e);
+  }
+  // 同步鏡像到舊 key：舊版前端仍可讀到最新紀錄，刪除也不會被舊資料復活。
+  try {
+    localStorage.setItem(HISTORY_LEGACY_KEYS[0], payload);
+  } catch {
+    /* 鏡像失敗不影響固定 key */
   }
 }
 

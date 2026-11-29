@@ -443,7 +443,7 @@ def board_to_prompt_text(board: dict) -> str:
         out.append(f"用神所在：{ys}")
     out.append("")
     out.append("【六爻明細】（上爻在上）")
-    out.append("爻位 | 六神 | 六親 | 納甲 | 陰陽 | 旺衰 | 長生 | 標註 | 變爻")
+    out.append("爻位 | 六神 | 六親 | 納甲 | 陰陽 | 旺衰 | 標註 | 變爻")
     for ln in board["lines"]:
         change = ""
         if ln["is_moving"] and ln["change_zhi"]:
@@ -452,7 +452,7 @@ def board_to_prompt_text(board: dict) -> str:
         out.append(
             f"{ln['yao_name']} | {ln['shen']} | {ln['qin']} | "
             f"{ln['gan']}{ln['zhi']}{ln['wx']} | {ln['yin_yang']} | "
-            f"{ln['state'] or '無'} | {ln['stage'] or '無'} | {tags} | {change or '無'}"
+            f"{ln['state'] or '無'} | {tags} | {change or '無'}"
         )
     out.append("")
     if board.get("fu_shen"):

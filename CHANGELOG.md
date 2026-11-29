@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README（中/英）結構樹同步更新。
 
 ### Changed
+- **Local history（版本更新不丟紀錄）**: `liuyao.history.v1` 改為固定 `liuyao.history`；載入時合併舊 v1、遷移前備份至 `liuyao.history.backup.v1`，並同步鏡像回 v1，舊版前端仍可讀取，刪除也不會被舊資料復活。
+- **Knowledge（選冊）**: `sections_for_board` 依占問關鍵詞加分；保證 02 用神、04 動靜暗破、03 旺衰入選，用神伏藏時保證 14 飛神伏神；描述型占問優先 13 象意。知識庫上下文會濾除「十二長生」章節。
+- **Prompt（只用旺衰）**: 移除十二長生的輸出要求與卦盤 `stage` 欄位，改為只看旺相休囚死；暗動規則明寫「靜爻＋日沖＋（旺相或得明動之爻生助）」。
 - **Deploy（Hobby Function 上限）**: 移除 `api/` 的 13 個 wrapper，改由根目錄 `app.py` 匯出 `ai/wsgi.py` 的 Flask app；`vercel.json` 設 `"framework": "flask"`，Vercel Flask preset 只建立 **1 個 Function**，符合 Hobby 12 個上限。同時移除 `functions` 設定（`app.py` 不屬於 `api/`，會觸發 `unused_function`）與 Stripe 的 5 條 rewrites（Flask 已直接提供 `/api/stripe/*` 路由）。`_check_vercel.py` 改測 Flask app、`/api/health`、`/api/cast`、`/api/providers`、`/api/glossary`、`/api/settings` 與首頁。
 - **Homepage / 品牌定位**: 首頁改以「執業卦師訓練的 AI 六爻解讀」為主軸，加入完整品牌說明、專業六爻解卦八步流程、可問範圍、六爻知識與 8 條 FAQ；文字明確區分「卦師參與建立知識庫、案例、規則與校驗」與「模型微調」，不夸大訓練方式。
 - **SEO**: 首頁 Title 改為「六爻占卜｜執業卦師訓練的 AI 六爻解卦｜知幾」，重寫 description；新增 FAQPage 與 WebApplication JSON-LD、Open Graph／Twitter Card、`robots.txt`、`<noscript>` 摘要；補 `專業六爻占卜`、`專業六爻解卦`、`卦師六爻解卦`、`卦師 AI 占卜`、`卦師訓練的 AI 六爻`、`AI 六爻專業分析`、`真人卦師`、`傳統六爻理論` 等關鍵語。

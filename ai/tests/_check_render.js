@@ -204,7 +204,7 @@ addHistory({
   id: "t1", question: "測試占問", board,
   meta: { answer: "測試解答" }, at: new Date().toISOString(),
 });
-const raw = storage.getItem("liuyao.history.v1");
+const raw = storage.getItem("liuyao.history");
 check("已寫入 localStorage", !!raw);
 const parsed = JSON.parse(raw);
 check("紀錄有 1 筆", parsed.length === 1);
@@ -214,7 +214,21 @@ const deleteHistory = get("deleteHistory");
 const S = get("S");
 deleteHistory("t1");
 check("刪除後記憶體清空", S.history.length, 0);
-check("刪除後 localStorage 清空", JSON.parse(storage.getItem("liuyao.history.v1")).length, 0);
+check("刪除後 localStorage 清空", JSON.parse(storage.getItem("liuyao.history")).length, 0);
+get("loadHistory")();
+check("刪除後重載不會復活", S.history.length, 0);
+
+/* 舊版 key 的紀錄要在更新後保留並搬到固定 key */
+storage.setItem("liuyao.history.v1", JSON.stringify([{
+  id: "c1780000000000", question: "舊版紀錄", board, meta: { answer: "舊解讀" },
+}]));
+const loadHistory = get("loadHistory");
+loadHistory();
+const S2 = get("S");
+check("舊 v1 紀錄可載入", S2.history.length, 1);
+check("已遷移到固定 key", JSON.parse(storage.getItem("liuyao.history")).length, 1);
+check("保留舊 key 作 fallback", JSON.parse(storage.getItem("liuyao.history.v1")).length, 1);
+check("有遷移備份", !!storage.getItem("liuyao.history.backup.v1"));
 
 console.log("\n" + "=".repeat(60));
 if (fails.length) {
@@ -223,3 +237,4 @@ if (fails.length) {
   process.exit(1);
 }
 console.log("✅ 全部通過");
+
