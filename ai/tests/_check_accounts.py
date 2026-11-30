@@ -46,18 +46,63 @@ accounts.verify_token = lambda token: {
 accounts._update_metadata = lambda token, data: (meta.update(data) or {})
 
 q, _ = accounts.check("token", None, consume=False)
-check("首次登入發 10 題", q["credits"], accounts.LOGIN_BONUS)
+check("首次登入發 5 題", q["credits"], accounts.LOGIN_BONUS)
 check("另加每日 1 題", q["free_remaining"], 1)
-check("合計 11 題", q["remaining"], 11)
+check("合計 6 題", q["remaining"], 6)
 q, _ = accounts.check("token", None, consume=True)
 check("先扣每日免費", q["free_remaining"], 0)
-check("10 題未動", q["credits"], 10)
-for _ in range(10):
+check("5 題未動", q["credits"], accounts.LOGIN_BONUS)
+for _ in range(accounts.LOGIN_BONUS):
     q, _ = accounts.check("token", None, consume=True)
-check("10 題用完", q["credits"], 0)
+check("5 題用完", q["credits"], 0)
 check("仍可答當次", q["allowed"], True)
 q, _ = accounts.check("token", None, consume=True)
 check("之後被擋", q["allowed"], False)
+
+print("\n=== 3. 優惠碼 RPC ===")
+class _Resp:
+    def __init__(self, payload, status=200):
+        self.status_code = status
+        self._payload = payload
+    def json(self):
+        return self._payload
+
+class _Client:
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = []
+    def __enter__(self): return self
+    def __exit__(self, *args): return False
+    def post(self, url, headers=None, json=None):
+        self.calls.append((url, json))
+        return _Resp(self.payload)
+
+old_client = accounts.httpx.Client
+promo_meta = {"liuyao_credits": 0}
+accounts.verify_token = lambda token: {"email": "qa@example.com", "user_metadata": dict(promo_meta)}
+accounts._update_metadata = lambda token, data: promo_meta.update(data)
+accounts.check = lambda token, cookie, consume=False: ({"credits": promo_meta.get("liuyao_credits", 0)}, None)
+fake = _Client({"success": True, "credits_added": 5})
+accounts.httpx.Client = lambda *a, **k: fake
+try:
+    result = accounts.redeem_promo("token", " free5 ")
+    check("RPC 參數 trim+大寫", fake.calls[0][1], {"input_code": "FREE5"})
+    check("回傳新增 5 題", result["credits_added"], 5)
+    check("同步到 metadata", promo_meta["liuyao_credits"], 5)
+finally:
+    accounts.httpx.Client = old_client
+
+bad = _Client({"success": False, "error": "已使用"})
+accounts.httpx.Client = lambda *a, **k: bad
+try:
+    try:
+        accounts.redeem_promo("token", "USED")
+        check("失敗要拋錯", False, True)
+    except accounts.PromoError as e:
+        check("失敗保留原額度", promo_meta["liuyao_credits"], 5)
+        check("失敗訊息", "已使用" in str(e), True)
+finally:
+    accounts.httpx.Client = old_client
 
 print()
 if fails:

@@ -47,6 +47,8 @@ for rel in ("index.html", "login.html", "pricing.html", "billing-success.html",
 
 index_html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
 check("public 首頁有品牌", "知幾筆記" in index_html, True)
+check("首頁有 IG", "instagram.com/loongcfu" in index_html, True)
+check("首頁有 Threads", "threads.com/@loongcfu" in index_html, True)
 
 print("\n=== SEO 基本條件 ===")
 title = re.search(r"<title>(.*?)</title>", index_html)
@@ -72,6 +74,9 @@ login_html = (ROOT / "public" / "login.html").read_text(encoding="utf-8")
 check("登入頁 noindex", 'name="robots" content="noindex"' in login_html, True)
 check("登入頁有 Google", "provider=google" in login_html, True)
 check("登入頁沒有 Apple", "Apple" not in login_html, True)
+check("登入頁有優惠碼", 'id="promoCode"' in login_html, True)
+check("登入頁有 IG", "instagram.com/loongcfu" in login_html, True)
+check("登入頁有 Threads", "threads.com/@loongcfu" in login_html, True)
 
 check("app.py 存在", (ROOT / "app.py").is_file(), True)
 check("api/ 舊 wrapper 已移除", not (ROOT / "api").exists(), True)
@@ -103,6 +108,8 @@ check("auth config 不含 secret", "sb_secret" not in r.get_data(as_text=True), 
 r = Client(flask_app).get("/api/quota")
 check("quota 200", r.status_code, 200)
 check("訪客每日額度", json.loads(r.get_data(as_text=True))["quota"]["remaining"], 1)
+r = Client(flask_app).post("/api/promo/redeem", json={"code": "TEST"})
+check("優惠碼未登入回 401", r.status_code, 401)
 
 from liuyao_ai import accounts as account_mod  # noqa: E402
 used = account_mod.guest_cookie_value(account_mod._today(), 1)

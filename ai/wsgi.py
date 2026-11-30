@@ -330,6 +330,21 @@ def preview():
     })
 
 
+@app.post("/api/promo/redeem")
+def promo_redeem():
+    body = _read_body()
+    code = str(body.get("code") or "")
+    try:
+        result = accounts.redeem_promo(_bearer_token(), code)
+    except accounts.AuthError as e:
+        return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
+    except accounts.PromoError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    except accounts.QuotaError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    return jsonify({"ok": True, **result})
+
+
 @app.post("/api/read")
 def read():
     body = _read_body()
@@ -352,7 +367,7 @@ def read():
     except accounts.QuotaError as e:
         return jsonify({"ok": False, "error": str(e)}), 503
     if not quota.get("allowed"):
-        message = ("今日 1 題免費額度已用完。登入可獲 10 題一次性額度。"
+        message = ("今日 1 題免費額度已用完。註冊或登入可獲 5 題一次性額度。"
                    if quota.get("needs_login")
                    else "額度已用完。請明日再來，或查看方案。")
         return jsonify({

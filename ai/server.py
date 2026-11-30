@@ -299,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._handle_cast()
             if path == "/api/preview":
                 return self._handle_preview()
+            if path == "/api/promo/redeem":
+                return self._handle_promo_redeem()
             if path == "/api/read":
                 return self._handle_read()
             if path == "/api/followup":
@@ -349,6 +351,19 @@ class Handler(BaseHTTPRequestHandler):
             extra["Set-Cookie"] = accounts.set_cookie_header(
                 cookie, secure=self._cookie_secure())
         return self._json({"ok": True, "quota": quota}, extra=extra)
+
+    def _handle_promo_redeem(self) -> None:
+        body = self._read_json()
+        code = str(body.get("code") or "")
+        try:
+            result = accounts.redeem_promo(self._bearer_token(), code)
+        except accounts.AuthError as e:
+            return self._json({"ok": False, "error": str(e), "need_login": True}, 401)
+        except accounts.PromoError as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        except accounts.QuotaError as e:
+            return self._json({"ok": False, "error": str(e)}, 503)
+        return self._json({"ok": True, **result})
 
     def _handle_settings(self) -> None:
         body = self._read_json()
@@ -494,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(e)}, 503)
 
         if not quota.get("allowed"):
-            message = ("今日 1 題免費額度已用完。登入可獲 10 題一次性額度。"
+            message = ("今日 1 題免費額度已用完。註冊或登入可獲 5 題一次性額度。"
                        if quota.get("needs_login")
                        else "額度已用完。請明日再來，或查看方案。")
             return self._json({

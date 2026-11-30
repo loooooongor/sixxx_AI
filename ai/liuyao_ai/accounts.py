@@ -2,7 +2,7 @@
 
 設計：
 * 未登入：以簽名 cookie 記錄「今日已用幾題」，每日 1 題。
-* 已登入：Supabase `user_metadata` 記錄每日 1 題與一次性 10 題額度；
+* 已登入：Supabase `user_metadata` 記錄每日 1 題與一次性 5 題額度；
   以使用者的 access token 呼叫 `/auth/v1/user` 更新，不需要 service role key。
 * 所有日期以香港時區計算。
 
@@ -30,7 +30,7 @@ TZ = ZoneInfo("Asia/Hong_Kong")
 GUEST_COOKIE = "ly_guest"
 COOKIE_MAX_AGE = 7 * 24 * 3600
 FREE_PER_DAY = 1
-LOGIN_BONUS = 10
+LOGIN_BONUS = 5
 
 # user_metadata 欄位
 M_BONUS_GRANTED = "liuyao_bonus_granted"
@@ -45,6 +45,10 @@ class AuthError(RuntimeError):
 
 class QuotaError(RuntimeError):
     """Supabase 或額度服務暫時不可用。"""
+
+
+class PromoError(RuntimeError):
+    """優惠碼兌換失敗（格式錯誤、已用過、活動不存在等）。"""
 
 
 def _env(name: str, default: str = "") -> str:
@@ -295,6 +299,75 @@ def check(token: str | None = None, guest_cookie: str | None = None,
             raise AuthError("登入已過期，請重新登入")
         return _user_quota(user, token, consume)
     return _guest_quota(guest_cookie, consume)
+
+
+def redeem_promo(token: str, code: str) -> dict:
+    """呼叫 Supabase RPC `redeem_promo_code`，並把新增題數同步到 user_metadata。
+
+    Supabase 函式若已自行更新 user_metadata，這裡不重複加；
+    若它只寫入其他表，這裡補寫 `liuyao_credits`，讓本 App 的額度立即反映。
+    """
+    code = (code or "").strip().upper()
+    if not code:
+        raise PromoError("請輸入優惠碼")
+    if not token:
+        raise AuthError("請先登入")
+    user = verify_token(token)
+    if not user:
+        raise AuthError("登入已過期，請重新登入")
+    before_meta = dict(user.get("user_metadata") or {})
+    before_credits = max(0, int(before_meta.get(M_CREDITS) or 0))
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                f"{_base_url()}/rest/v1/rpc/redeem_promo_code",
+                headers=_headers(token),
+                json={"input_code": code},
+            )
+    except httpx.HTTPError as e:
+        raise QuotaError(f"連線 Supabase 失敗：{type(e).__name__}") from e
+
+    if response.status_code == 404:
+        raise PromoError("兌換功能尚未設定")
+    if response.status_code in (401, 403):
+        raise AuthError("登入已過期，請重新登入")
+    if response.status_code != 200:
+        raise PromoError(_quota_error(response))
+
+    try:
+        payload = response.json()
+    except ValueError as e:
+        raise PromoError("兌換回應格式錯誤") from e
+    if isinstance(payload, list):
+        payload = payload[0] if payload else {}
+    if not isinstance(payload, dict):
+        raise PromoError("兌換回應格式錯誤")
+    if not payload.get("success"):
+        message = payload.get("error") or payload.get("message") or "優惠碼無效或已使用"
+        raise PromoError(str(message))
+
+    try:
+        added = max(0, int(payload.get("credits_added") or 0))
+    except (TypeError, ValueError):
+        added = 0
+
+    # 重新讀取使用者，判斷 RPC 是否已更新 user_metadata；沒有才補寫。
+    fresh = verify_token(token) or user
+    meta = dict(fresh.get("user_metadata") or {})
+    current = max(0, int(meta.get(M_CREDITS) or 0))
+    if added and current <= before_credits:
+        meta[M_CREDITS] = before_credits + added
+        _update_metadata(token, meta)
+        current = meta[M_CREDITS]
+
+    quota, _ = check(token, None, consume=False)
+    return {
+        "success": True,
+        "credits_added": added,
+        "credits": current,
+        "quota": quota,
+    }
 
 
 def set_cookie_header(value: str, secure: bool = False) -> str:

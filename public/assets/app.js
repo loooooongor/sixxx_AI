@@ -277,6 +277,25 @@ async function refreshQuota() {
   renderQuota();
   renderAuthState();
   renderAuthPanels();
+  renderQuotaBanner();
+}
+
+function renderQuotaBanner() {
+  const banner = $("#quotaBanner");
+  if (!banner) return;
+  if (!quota || quota.remaining > 0) {
+    banner.hidden = true;
+    return;
+  }
+  const guest = !quota.logged_in;
+  banner.hidden = false;
+  $("#quotaBannerText").textContent = guest
+    ? "今日免費額度已用完。註冊帳號可獲 5 題一次性免費額度。"
+    : "額度已用完。追蹤 IG 與 Threads，輸入優惠碼可免費領 5 題。";
+  const loginBtn = $("#quotaLoginBtn");
+  const redeemBtn = $("#quotaRedeemBtn");
+  if (loginBtn) loginBtn.hidden = !guest;
+  if (redeemBtn) redeemBtn.hidden = guest;
 }
 
 function renderQuota() {
@@ -296,8 +315,8 @@ function renderQuota() {
   } else {
     pill.textContent = quota.remaining > 0
       ? "今日 1 題免費"
-      : "今日免費額度用完 · 登入多 10 題";
-    pill.title = "未登入每日 1 題；登入可獲 10 題一次性額度";
+      : "今日免費額度用完 · 註冊多 5 題";
+    pill.title = "未登入每日 1 題；註冊可獲 5 題一次性額度";
   }
 }
 
@@ -311,7 +330,7 @@ function renderAuthState() {
     state.textContent = quota ? `${quota.remaining} 題` : "已登入";
   } else {
     label.textContent = "登入";
-    state.textContent = "領 10 題";
+    state.textContent = "領 5 題";
   }
 }
 
@@ -323,15 +342,19 @@ function renderAuthPanels() {
   inn.hidden = !authSession;
   if (authSession) {
     const email = authSession.user && authSession.user.email || "已登入";
+    $("#authTitle").textContent = "帳號與額度";
+    $("#authSubtitle").textContent = "查看剩餘題數、兌換優惠碼或登出。";
     $("#authWho").textContent = email;
     $("#authQuota").innerHTML = quota
       ? `今日免費：<strong>${quota.free_remaining}</strong> 題<br>一次性額度：<strong>${quota.credits}</strong> 題`
       : "正在讀取額度…";
   } else {
+    $("#authTitle").textContent = "登入知幾";
+    $("#authSubtitle").textContent = "登入可獲 5 題一次性額度；未登入每日 1 題。";
     $("#btnAuthSubmit").textContent = authMode === "signup" ? "註冊" : "登入";
     $("#authNote").textContent = authMode === "signup"
       ? "註冊後請到 Email 收確認信，再回來登入。"
-      : "登入後會獲得 10 題一次性額度；未登入每日可免費問 1 題。";
+      : "登入後會獲得 5 題一次性額度；未登入每日可免費問 1 題。";
     $("#authPassword").autocomplete = authMode === "signup" ? "new-password" : "current-password";
   }
 }
@@ -417,7 +440,7 @@ async function submitAuth() {
         });
         await refreshQuota();
         closeAuth();
-        toast("註冊成功，已獲 10 題額度");
+        toast("註冊成功，已獲 5 題額度");
       } else {
         $("#authNote").textContent = "確認信已寄出，請到 Email 點擊連結後回來登入。";
       }
@@ -458,6 +481,49 @@ async function logoutAuth() {
     sbFetch("/auth/v1/logout", { method: "POST", token: old.access_token }).catch(() => {});
   }
   await refreshQuota();
+}
+
+async function redeemPromo() {
+  const input = $("#promoCodeApp");
+  const msg = $("#promoMsgApp");
+  const btn = $("#btnRedeemPromo");
+  if (!input || !msg || !btn) return;
+  const code = input.value.trim().toUpperCase();
+  if (!code) {
+    msg.textContent = "請輸入優惠碼";
+    msg.className = "auth-msg is-on is-bad";
+    input.focus();
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = "兌換中…";
+  msg.className = "auth-msg";
+  msg.textContent = "";
+  try {
+    const data = await api("/api/promo/redeem", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    if (!data || data.ok === false || data.success === false) {
+      throw new Error((data && data.error) || "優惠碼無效或已使用");
+    }
+    const added = Number(data.credits_added || 0);
+    if (data.quota) quota = data.quota;
+    renderQuota();
+    renderAuthState();
+    renderAuthPanels();
+    renderQuotaBanner();
+    msg.textContent = `兌換成功，已加 ${added} 題。`;
+    msg.className = "auth-msg is-on is-ok";
+    input.value = "";
+    await refreshQuota();
+  } catch (e) {
+    msg.textContent = e.message || "兌換失敗，請再試一次";
+    msg.className = "auth-msg is-on is-bad";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "兌換";
+  }
 }
 
 /* ───────────── 小工具 ───────────── */
@@ -686,6 +752,18 @@ function bindEvents() {
   $("#authBackdrop").addEventListener("click", closeAuth);
   $("#btnAuthSubmit").addEventListener("click", submitAuth);
   $("#btnLogout").addEventListener("click", logoutAuth);
+  $("#btnRedeemPromo").addEventListener("click", redeemPromo);
+  $("#promoCodeApp").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); redeemPromo(); }
+  });
+  $("#quotaRedeemBtn").addEventListener("click", () => {
+    if (authSession) openAuth();
+    else location.href = "/login.html";
+  });
+  $("#quotaClose").addEventListener("click", () => {
+    const banner = $("#quotaBanner");
+    if (banner) banner.hidden = true;
+  });
   $$("#authMode .seg-btn").forEach((b) => {
     b.addEventListener("click", () => setAuthMode(b.dataset.authMode));
   });
@@ -1052,9 +1130,15 @@ async function streamRead(board, question) {
     err.className = "err-box";
     err.innerHTML = esc(e.message || String(e));
     if (e.needLogin) {
-      err.innerHTML += '<div class="err-actions"><button class="btn-outline" type="button">登入領取 10 題</button></div>';
+      const guest = !(e.quota && e.quota.logged_in);
+      err.innerHTML += `<div class="err-actions"><button class="btn-outline" type="button">${guest ? "註冊領取 5 題" : "兌換優惠碼"}</button></div>`;
       const btn = $(".err-actions button", err);
-      if (btn) btn.addEventListener("click", openAuth);
+      if (btn) {
+        btn.addEventListener("click", () => {
+          if (guest) location.href = "/login.html";
+          else openAuth();
+        });
+      }
     } else if (e.needSettings || /API key|金鑰|設定/.test(e.message || "")) {
       err.innerHTML += '<div class="err-actions"><button class="btn-outline" type="button">前往設定</button></div>';
       const btn = $(".err-actions button", err);
@@ -1093,6 +1177,7 @@ function ssePost(path, body, handlers) {
         quota = data.quota;
         renderQuota();
         renderAuthState();
+        renderQuotaBanner();
       }
       throw err;
     }
