@@ -266,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "auth": accounts.public_config()})
             if path == "/api/quota":
                 return self._handle_quota()
+            if path == "/api/subscription":
+                return self._handle_subscription()
             if path == "/api/providers":
                 return self._json({"ok": True, "providers": llm.provider_catalog()})
             if path == "/api/settings":
@@ -352,6 +354,15 @@ class Handler(BaseHTTPRequestHandler):
                 cookie, secure=self._cookie_secure())
         return self._json({"ok": True, "quota": quota}, extra=extra)
 
+    def _handle_subscription(self) -> None:
+        try:
+            status = accounts.subscription_status(self._bearer_token())
+        except accounts.AuthError as e:
+            return self._json({"ok": False, "error": str(e), "need_login": True}, 401)
+        except accounts.QuotaError as e:
+            return self._json({"ok": False, "error": str(e)}, 503)
+        return self._json({"ok": True, **status})
+
     def _handle_promo_redeem(self) -> None:
         body = self._read_json()
         code = str(body.get("code") or "")
@@ -367,6 +378,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_settings(self) -> None:
         body = self._read_json()
+        try:
+            subscription = accounts.subscription_status(self._bearer_token())
+        except accounts.AuthError as e:
+            return self._json({"ok": False, "error": str(e), "need_login": True}, 401)
+        if not subscription.get("subscribed"):
+            # 本機開發允許直接設定（雲端仍要訂閱）
+            local = (not os.environ.get("VERCEL")
+                     and self.client_address[0] in ("127.0.0.1", "::1"))
+            if not local:
+                return self._json({
+                    "ok": False,
+                    "error": "自訂 API 金鑰與模型只限訂閱用戶使用。",
+                    "need_subscription": True,
+                }, 403)
         cfg = llm.LLMConfig.load()
 
         if "provider" in body and body["provider"] in llm.PROVIDERS:
@@ -470,6 +495,10 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         board, question, source = self._resolve_board(body)
         mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
+        if mode == "detailed" and not self._bearer_token():
+            return self._json({
+                "ok": False, "error": "詳細版需登入後使用。", "need_login": True,
+            }, 403)
         bundle = prompt.build_prompt(board, question, mode=mode)
         return self._json({
             "mode": mode,
@@ -487,6 +516,10 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         board, question, source = self._resolve_board(body)
         mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
+        if mode == "detailed" and not self._bearer_token():
+            return self._json({
+                "ok": False, "error": "詳細版需登入後使用。", "need_login": True,
+            }, 403)
 
         cfg = llm.LLMConfig.load()
         if not cfg.configured():
@@ -565,6 +598,10 @@ class Handler(BaseHTTPRequestHandler):
             }, 428)
 
         mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
+        if mode == "detailed" and not self._bearer_token():
+            return self._json({
+                "ok": False, "error": "詳細版需登入後使用。", "need_login": True,
+            }, 403)
         bundle = prompt.build_followup(board, question, prior, followup, mode=mode)
         self._sse_start()
         try:

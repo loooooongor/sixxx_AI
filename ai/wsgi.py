@@ -187,6 +187,19 @@ def get_settings():
 @app.post("/api/settings")
 def save_settings():
     body = _read_body()
+    try:
+        subscription = accounts.subscription_status(_bearer_token())
+    except accounts.AuthError as e:
+        return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
+    if not subscription.get("subscribed"):
+        local = (not os.environ.get("VERCEL")
+                 and request.remote_addr in ("127.0.0.1", "::1"))
+        if not local:
+            return jsonify({
+                "ok": False,
+                "error": "自訂 API 金鑰與模型只限訂閱用戶使用。",
+                "need_subscription": True,
+            }), 403
     cfg = llm.LLMConfig.load()
 
     if "provider" in body and body["provider"] in llm.PROVIDERS:
@@ -243,6 +256,17 @@ def _bearer_token() -> str:
 def _cookie_secure() -> bool:
     return (request.headers.get("X-Forwarded-Proto", "") == "https"
             or request.is_secure)
+
+
+@app.get("/api/subscription")
+def subscription_status():
+    try:
+        status = accounts.subscription_status(_bearer_token())
+    except accounts.AuthError as e:
+        return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
+    except accounts.QuotaError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    return jsonify({"ok": True, **status})
 
 
 @app.get("/api/quota")
@@ -316,6 +340,8 @@ def preview():
     body = _read_body()
     board, question, source = _resolve_board(body)
     mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
+    if mode == "detailed" and not _bearer_token():
+        return jsonify({"ok": False, "error": "詳細版需登入後使用。", "need_login": True}), 403
     bundle = prompt.build_prompt(board, question, mode=mode)
     return jsonify({
         "mode": mode,
@@ -359,6 +385,8 @@ def read():
             "need_settings": True,
         }), 428
     mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
+    if mode == "detailed" and not _bearer_token():
+        return jsonify({"ok": False, "error": "詳細版需登入後使用。", "need_login": True}), 403
     try:
         quota, new_cookie = accounts.check(
             _bearer_token(), request.cookies.get(accounts.GUEST_COOKIE), consume=True)
@@ -405,6 +433,8 @@ def followup():
         }), 428
 
     mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
+    if mode == "detailed" and not _bearer_token():
+        return jsonify({"ok": False, "error": "詳細版需登入後使用。", "need_login": True}), 403
     bundle = prompt.build_followup(board, question, prior, followup_text, mode=mode)
 
     def events():

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **權限分層（詳細版／自訂 API）**: 未登入只能使用精簡版，詳細版需登入；設定中的供應商、模型、API 金鑰與 Base URL 只限 **月訂閱** 用戶編輯（`GET /api/subscription` 以 Supabase 使用者 Email 查 Stripe active／trialing 訂閱，或 `liuyao_subscribed` metadata）。後端同步擋住 `/api/settings` 與未登入的詳細版請求，避免只改前端繞過；本機開發另保留 localhost 設定例外。
 - **優惠碼與社交**: 登入後可在登入頁或帳號面板輸入優惠碼，後端以使用者 token 呼叫 Supabase RPC `redeem_promo_code`（`input_code` 自動 trim + 大寫），成功後同步 `liuyao_credits` 並回傳新額度；登入贈送由 10 題改為 **5 題**。IG／Threads 圖示加入登入頁底部、首頁內容區底部、帳號面板，以及額度用完提示；訪客用完每日 1 題時提示註冊，登入者用完 5 題時提示追蹤社交並兌換優惠碼。
 - **登入頁（`/login.html`）**: 滿版左右分欄、無外圍卡框；左側使用「凡事發生，皆有利於我」書法圖（僅 WebP，41 KB），右側 Email／密碼與 Google 登入（不含 Apple），支援登入／建立帳號、顯示密碼、錯誤提示與響應式版面；頁面 `noindex`。品牌主色由朱紅改為橙色（`--accent`），首頁登入按鈕、額度提示與帳號面板同步。
 - **登入與額度（Supabase）**: 首頁新增登入／註冊面板、帳號狀態與額度提示。未登入每日 1 題（簽名 cookie）；登入後每日 1 題 + 一次性 5 題（Supabase `user_metadata`）。後端新增 `GET /api/auth/config`、`GET /api/quota`，`/api/read` 會回 402 `need_login` 並附額度；前端收到後顯示「登入領取 5 題」按鈕。環境變數 `SUPABASE_URL`、`SUPABASE_ANON_KEY`、`LIUYAO_QUOTA_SECRET` 只放 `.env`／Vercel 環境變數；`.vercelignore` 已排除 `.env`。

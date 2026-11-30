@@ -620,17 +620,20 @@
     btn.textContent = "兌換中…";
     msg.className = "promo-msg";
     msg.textContent = "";
+    console.debug("[promo] POST /api/promo/redeem", { code });
     try {
       const data = await appApi("/api/promo/redeem", {
         method: "POST",
         body: { code },
       });
+      console.debug("[promo] response", data);
       const added = Number(data.credits_added || 0);
       msg.textContent = `兌換成功，已加 ${added} 題。`;
       msg.className = "promo-msg is-on is-ok";
       input.value = "";
       await refreshSignedQuota();
     } catch (e) {
+      console.debug("[promo] error", { message: e.message });
       msg.textContent = e.message || "兌換失敗，請再試一次";
       msg.className = "promo-msg is-on is-bad";
     } finally {

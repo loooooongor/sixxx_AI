@@ -14,6 +14,7 @@ const S = {
   busy: false,            // 起卦／串流中
   epoch: 0,               // 換局計數：避免舊串流寫進新畫面
   config: null,           // LLM 設定（公開資訊）
+  subscribed: false,      // 月訂狀態（解鎖自訂 API）
   providers: [],
   glossary: {},
   history: [],            // localStorage 紀錄
@@ -254,6 +255,7 @@ async function initAuth() {
   await consumeOAuthHash();
   await ensureAuthSession();
   await refreshQuota();
+  await refreshSubscription();
 }
 
 async function refreshQuota() {
@@ -278,6 +280,7 @@ async function refreshQuota() {
   renderAuthState();
   renderAuthPanels();
   renderQuotaBanner();
+  renderSettingsLocks();
 }
 
 function renderQuotaBanner() {
@@ -296,6 +299,43 @@ function renderQuotaBanner() {
   const redeemBtn = $("#quotaRedeemBtn");
   if (loginBtn) loginBtn.hidden = !guest;
   if (redeemBtn) redeemBtn.hidden = guest;
+}
+
+async function refreshSubscription() {
+  try {
+    const res = await api("/api/subscription");
+    S.subscribed = !!res.subscribed;
+  } catch {
+    S.subscribed = false;
+  }
+  renderSettingsLocks();
+}
+
+function renderSettingsLocks() {
+  const locked = !S.subscribed;
+  ["cfgProvider", "cfgModel", "cfgKey", "cfgBase", "cfgTemp", "cfgMax", "btnClearKey"]
+    .forEach((id) => {
+      const el = $("#" + id);
+      if (el) el.disabled = locked;
+    });
+  const apiNote = $("#apiLockNote");
+  if (apiNote) apiNote.hidden = !locked;
+
+  const detailedBtn = $('#prefDetail [data-detail="detailed"]');
+  const canDetailed = !!authSession;
+  if (detailedBtn) {
+    detailedBtn.disabled = !canDetailed;
+    detailedBtn.title = canDetailed ? "" : "詳細版需登入後使用";
+  }
+  const detailNote = $("#detailLockNote");
+  if (detailNote) detailNote.hidden = canDetailed;
+  if (!canDetailed && prefs.detail === "detailed") {
+    prefs.detail = "concise";
+    savePrefs();
+  }
+  $$("#prefDetail .seg-btn").forEach((b) => {
+    b.classList.toggle("is-on", b.dataset.detail === prefs.detail);
+  });
 }
 
 function renderQuota() {
@@ -439,6 +479,7 @@ async function submitAuth() {
           user: { id: data.user?.id, email: data.user?.email || email },
         });
         await refreshQuota();
+        await refreshSubscription();
         closeAuth();
         toast("註冊成功，已獲 5 題額度");
       } else {
@@ -456,6 +497,7 @@ async function submitAuth() {
         user: { id: data.user?.id, email: data.user?.email || email },
       });
       await refreshQuota();
+      await refreshSubscription();
       closeAuth();
       toast("已登入");
     }
@@ -471,10 +513,12 @@ async function submitAuth() {
 async function logoutAuth() {
   const old = authSession;
   clearAuthSession();
+  S.subscribed = false;
   quota = null;
   renderQuota();
   renderAuthState();
   renderAuthPanels();
+  renderSettingsLocks();
   closeAuth();
   toast("已登出");
   if (old && authCfg) {
@@ -499,11 +543,13 @@ async function redeemPromo() {
   btn.textContent = "兌換中…";
   msg.className = "auth-msg";
   msg.textContent = "";
+  console.debug("[promo] POST /api/promo/redeem", { code });
   try {
     const data = await api("/api/promo/redeem", {
       method: "POST",
       body: JSON.stringify({ code }),
     });
+    console.debug("[promo] response", data);
     if (!data || data.ok === false || data.success === false) {
       throw new Error((data && data.error) || "優惠碼無效或已使用");
     }
@@ -518,6 +564,7 @@ async function redeemPromo() {
     input.value = "";
     await refreshQuota();
   } catch (e) {
+    console.debug("[promo] error", { message: e.message, status: e.status });
     msg.textContent = e.message || "兌換失敗，請再試一次";
     msg.className = "auth-msg is-on is-bad";
   } finally {
@@ -683,6 +730,7 @@ function bindTerms(root) {
 
 function boot() {
   termPop = $("#termPop");
+  loadAuthSession();
   fillCoinOptions();
   loadPrefs();
   loadHistory();
@@ -1536,6 +1584,7 @@ function syncPrefsUI() {
   if (whenWrap) whenWrap.hidden = prefs.whenMode !== "custom";
   syncCastPanels();
   updateDockNote();
+  renderSettingsLocks();
 }
 
 function updateDockNote() {
@@ -1678,6 +1727,8 @@ function openSettings() {
   }
   if ($("#authSheet") && !$("#authSheet").hidden) closeAuth();
   syncSettingsForm();
+  renderSettingsLocks();
+  refreshSubscription();
   const err = $("#sheetError");
   if (err) err.hidden = true;
   $("#sheetBackdrop").hidden = false;
@@ -1764,6 +1815,18 @@ async function saveSettings() {
 
   if (whenMode === "custom" && !whenVal) {
     showSheetError("請指定占卦時間，或改回「現在」。");
+    return;
+  }
+
+  if (!S.subscribed) {
+    prefs.detail = (activeSeg("#prefDetail").detail) || "concise";
+    prefs.yongshen = $("#prefYongshen").value;
+    prefs.whenMode = whenMode;
+    prefs.when = whenVal;
+    savePrefs();
+    updateDockNote();
+    closeSettings();
+    toast("已儲存占問偏好；自訂 API 需訂閱後使用");
     return;
   }
 

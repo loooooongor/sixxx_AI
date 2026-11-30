@@ -16,6 +16,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 from datetime import datetime
@@ -26,6 +27,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TZ = ZoneInfo("Asia/Hong_Kong")
+log = logging.getLogger("liuyao.accounts")
 
 GUEST_COOKIE = "ly_guest"
 COOKIE_MAX_AGE = 7 * 24 * 3600
@@ -301,6 +303,62 @@ def check(token: str | None = None, guest_cookie: str | None = None,
     return _guest_quota(guest_cookie, consume)
 
 
+def subscription_status(token: str | None) -> dict:
+    """檢查訂閱狀態（用於解鎖自訂 API）。
+
+    優先序：
+    1. `LIUYAO_SUBSCRIPTION_OVERRIDE=1`（本機開發用）
+    2. Supabase `user_metadata.liuyao_subscribed == true`
+    3. 以登入者 Email 查 Stripe 的 active／trialing 訂閱
+    """
+    empty = {"subscribed": False, "logged_in": False, "plan": "", "status": ""}
+    if not token:
+        return empty
+    user = verify_token(token)
+    if not user:
+        raise AuthError("登入已過期，請重新登入")
+
+    email = str(user.get("email") or "")
+    meta = user.get("user_metadata") or {}
+    if str(_env("LIUYAO_SUBSCRIPTION_OVERRIDE") or "").lower() in ("1", "true", "yes"):
+        return {"subscribed": True, "logged_in": True, "plan": "override",
+                "status": "active", "email": email, "source": "override"}
+    if meta.get("liuyao_subscribed") is True:
+        return {"subscribed": True, "logged_in": True, "plan": "monthly",
+                "status": "active", "email": email, "source": "metadata"}
+
+    try:
+        from . import billing
+        cfg = billing.BillingConfig.load()
+        if cfg.configured() and email:
+            customers = billing._request(
+                cfg, "GET", "/customers", query={"email": email, "limit": 1})
+            rows = customers.get("data") or []
+            if rows:
+                customer_id = rows[0].get("id")
+                subs = billing._request(
+                    cfg, "GET", "/subscriptions",
+                    query={"customer": customer_id, "status": "all", "limit": 10},
+                )
+                for sub in subs.get("data") or []:
+                    status = str(sub.get("status") or "")
+                    if status in ("active", "trialing"):
+                        return {
+                            "subscribed": True,
+                            "logged_in": True,
+                            "plan": "monthly",
+                            "status": status,
+                            "email": email,
+                            "source": "stripe",
+                        }
+    except Exception:
+        # Stripe 暫時不可用時不要誤判為已訂閱
+        pass
+
+    return {"subscribed": False, "logged_in": True, "plan": "",
+            "status": "", "email": email, "source": "none"}
+
+
 def redeem_promo(token: str, code: str) -> dict:
     """呼叫 Supabase RPC `redeem_promo_code`，並把新增題數同步到 user_metadata。
 
@@ -328,12 +386,14 @@ def redeem_promo(token: str, code: str) -> dict:
     except httpx.HTTPError as e:
         raise QuotaError(f"連線 Supabase 失敗：{type(e).__name__}") from e
 
+    log.warning("redeem_promo_code status=%s body=%s",
+                response.status_code, (getattr(response, "text", "") or "")[:400])
     if response.status_code == 404:
-        raise PromoError("兌換功能尚未設定")
+        raise PromoError("兌換功能尚未設定（Supabase RPC redeem_promo_code 回傳 404）")
     if response.status_code in (401, 403):
         raise AuthError("登入已過期，請重新登入")
     if response.status_code != 200:
-        raise PromoError(_quota_error(response))
+        raise PromoError(f"{_quota_error(response)}（RPC HTTP {response.status_code}）")
 
     try:
         payload = response.json()

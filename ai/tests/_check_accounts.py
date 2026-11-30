@@ -59,7 +59,17 @@ check("仍可答當次", q["allowed"], True)
 q, _ = accounts.check("token", None, consume=True)
 check("之後被擋", q["allowed"], False)
 
-print("\n=== 3. 優惠碼 RPC ===")
+print("\n=== 3. 訂閱解鎖 ===")
+accounts.verify_token = lambda token: {
+    "email": "qa@example.com",
+    "user_metadata": {"liuyao_subscribed": True},
+}
+sub = accounts.subscription_status("token")
+check("metadata 可解鎖", sub["subscribed"], True)
+check("訂閱來源", sub["source"], "metadata")
+check("未登入不可解鎖", accounts.subscription_status(None)["subscribed"], False)
+
+print("\n=== 4. 優惠碼 RPC ===")
 class _Resp:
     def __init__(self, payload, status=200):
         self.status_code = status

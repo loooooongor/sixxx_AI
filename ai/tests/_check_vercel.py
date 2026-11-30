@@ -108,8 +108,22 @@ check("auth config 不含 secret", "sb_secret" not in r.get_data(as_text=True), 
 r = Client(flask_app).get("/api/quota")
 check("quota 200", r.status_code, 200)
 check("訪客每日額度", json.loads(r.get_data(as_text=True))["quota"]["remaining"], 1)
+r = Client(flask_app).get("/api/subscription")
+check("subscription 200", r.status_code, 200)
+check("訪客未訂閱", json.loads(r.get_data(as_text=True)).get("subscribed"), False)
 r = Client(flask_app).post("/api/promo/redeem", json={"code": "TEST"})
 check("優惠碼未登入回 401", r.status_code, 401)
+r = Client(flask_app).post(
+    "/api/read",
+    json={"board": data.get("board"), "question": "詳細版測試", "detail": "detailed"},
+)
+check("訪客詳細版回 403", r.status_code, 403)
+r = Client(flask_app).post(
+    "/api/settings",
+    json={"provider": "deepseek", "model": "deepseek-chat"},
+    environ_base={"REMOTE_ADDR": "203.0.113.10"},
+)
+check("非訂閱者設定回 403", r.status_code, 403)
 
 from liuyao_ai import accounts as account_mod  # noqa: E402
 used = account_mod.guest_cookie_value(account_mod._today(), 1)
