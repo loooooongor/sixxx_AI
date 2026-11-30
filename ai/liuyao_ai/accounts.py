@@ -351,9 +351,9 @@ def subscription_status(token: str | None) -> dict:
                             "email": email,
                             "source": "stripe",
                         }
-    except Exception:
+    except Exception as e:
         # Stripe 暫時不可用時不要誤判為已訂閱
-        pass
+        log.warning("subscription check failed: %s", type(e).__name__)
 
     return {"subscribed": False, "logged_in": True, "plan": "",
             "status": "", "email": email, "source": "none"}
