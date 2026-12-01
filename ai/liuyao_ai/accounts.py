@@ -25,6 +25,9 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import promo as promo_store
+from .promo import PromoError, PromoRateLimited, PromoUnavailable
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 TZ = ZoneInfo("Asia/Hong_Kong")
 log = logging.getLogger("liuyao.accounts")
@@ -47,10 +50,6 @@ class AuthError(RuntimeError):
 
 class QuotaError(RuntimeError):
     """Supabase 或額度服務暫時不可用。"""
-
-
-class PromoError(RuntimeError):
-    """優惠碼兌換失敗（格式錯誤、已用過、活動不存在等）。"""
 
 
 def _env(name: str, default: str = "") -> str:
@@ -196,13 +195,15 @@ def parse_guest_cookie(value: str | None) -> tuple[str, int]:
 
 def _payload(*, logged_in: bool, email: str | None, credits: int,
              free_remaining: int, guest_remaining: int | None,
-             allowed: bool) -> dict:
-    remaining = (free_remaining + credits) if logged_in else (guest_remaining or 0)
+             allowed: bool, promo_credits: int = 0) -> dict:
+    remaining = ((free_remaining + credits + promo_credits)
+                 if logged_in else (guest_remaining or 0))
     limit_reached = remaining <= 0
     return {
         "logged_in": logged_in,
         "email": email,
         "credits": credits,
+        "promo_credits": promo_credits,
         "free_remaining": free_remaining,
         "guest_remaining": guest_remaining,
         "remaining": remaining,
@@ -252,9 +253,11 @@ def _user_quota(user: dict, token: str, consume: bool) -> tuple[dict, None]:
         meta[M_FREE_USED] = 0
         changed = True
     used = max(0, int(meta.get(M_FREE_USED) or 0))
+    user_id = str(user.get("id") or "")
+    promo_credits = promo_store.get_credits(user_id)
 
     free_left = max(0, FREE_PER_DAY - used)
-    can_ask = (free_left + credits) > 0
+    can_ask = (free_left + credits + promo_credits) > 0
     allowed = can_ask
     if consume:
         if free_left > 0:
@@ -266,6 +269,12 @@ def _user_quota(user: dict, token: str, consume: bool) -> tuple[dict, None]:
             credits -= 1
             meta[M_CREDITS] = credits
             changed = True
+        elif promo_credits > 0:
+            left = promo_store.consume(user_id, 1)
+            if left >= 0:
+                promo_credits = left
+            else:
+                allowed = False
         else:
             allowed = False
 
@@ -277,6 +286,7 @@ def _user_quota(user: dict, token: str, consume: bool) -> tuple[dict, None]:
             logged_in=True,
             email=user.get("email"),
             credits=credits,
+            promo_credits=promo_credits,
             free_remaining=free_left,
             guest_remaining=None,
             allowed=allowed,
@@ -360,72 +370,23 @@ def subscription_status(token: str | None) -> dict:
 
 
 def redeem_promo(token: str, code: str) -> dict:
-    """呼叫 Supabase RPC `redeem_promo_code`，並把新增題數同步到 user_metadata。
-
-    Supabase 函式若已自行更新 user_metadata，這裡不重複加；
-    若它只寫入其他表，這裡補寫 `liuyao_credits`，讓本 App 的額度立即反映。
-    """
-    code = (code or "").strip().upper()
-    if not code:
-        raise PromoError("請輸入優惠碼")
+    """以 Upstash Redis 兌換優惠碼；Promo 題數與 Supabase 一般題數分開。"""
     if not token:
         raise AuthError("請先登入")
     user = verify_token(token)
     if not user:
         raise AuthError("登入已過期，請重新登入")
-    before_meta = dict(user.get("user_metadata") or {})
-    before_credits = max(0, int(before_meta.get(M_CREDITS) or 0))
+    user_id = str(user.get("id") or "")
+    if not user_id:
+        raise AuthError("登入資料缺少使用者 ID，請重新登入")
 
-    try:
-        with httpx.Client(timeout=15.0) as client:
-            response = client.post(
-                f"{_base_url()}/rest/v1/rpc/redeem_promo_code",
-                headers=_headers(token),
-                json={"input_code": code},
-            )
-    except httpx.HTTPError as e:
-        raise QuotaError(f"連線 Supabase 失敗：{type(e).__name__}") from e
-
-    log.warning("redeem_promo_code status=%s body=%s",
-                response.status_code, (getattr(response, "text", "") or "")[:400])
-    if response.status_code == 404:
-        raise PromoError("兌換功能尚未設定（Supabase RPC redeem_promo_code 回傳 404）")
-    if response.status_code in (401, 403):
-        raise AuthError("登入已過期，請重新登入")
-    if response.status_code != 200:
-        raise PromoError(f"{_quota_error(response)}（RPC HTTP {response.status_code}）")
-
-    try:
-        payload = response.json()
-    except ValueError as e:
-        raise PromoError("兌換回應格式錯誤") from e
-    if isinstance(payload, list):
-        payload = payload[0] if payload else {}
-    if not isinstance(payload, dict):
-        raise PromoError("兌換回應格式錯誤")
-    if not payload.get("success"):
-        message = payload.get("error") or payload.get("message") or "優惠碼無效或已使用"
-        raise PromoError(str(message))
-
-    try:
-        added = max(0, int(payload.get("credits_added") or 0))
-    except (TypeError, ValueError):
-        added = 0
-
-    # 重新讀取使用者，判斷 RPC 是否已更新 user_metadata；沒有才補寫。
-    fresh = verify_token(token) or user
-    meta = dict(fresh.get("user_metadata") or {})
-    current = max(0, int(meta.get(M_CREDITS) or 0))
-    if added and current <= before_credits:
-        meta[M_CREDITS] = before_credits + added
-        _update_metadata(token, meta)
-        current = meta[M_CREDITS]
-
+    result = promo_store.redeem(user_id, code)
     quota, _ = check(token, None, consume=False)
     return {
         "success": True,
-        "credits_added": added,
-        "credits": current,
+        "code": result["code"],
+        "credits_added": result["credits_added"],
+        "promo_credits": result["promo_credits"],
         "quota": quota,
     }
 

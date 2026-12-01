@@ -356,6 +356,7 @@ def preview():
     })
 
 
+@app.post("/api/redeem")
 @app.post("/api/promo/redeem")
 def promo_redeem():
     body = _read_body()
@@ -364,8 +365,12 @@ def promo_redeem():
         result = accounts.redeem_promo(_bearer_token(), code)
     except accounts.AuthError as e:
         return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
+    except accounts.PromoRateLimited as e:
+        return jsonify({"ok": False, "error": str(e), "rate_limited": True}), 429
     except accounts.PromoError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+    except accounts.PromoUnavailable as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
     except accounts.QuotaError as e:
         return jsonify({"ok": False, "error": str(e)}), 503
     return jsonify({"ok": True, **result})

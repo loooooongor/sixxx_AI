@@ -301,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._handle_cast()
             if path == "/api/preview":
                 return self._handle_preview()
-            if path == "/api/promo/redeem":
+            if path == "/api/promo/redeem" or path == "/api/redeem":
                 return self._handle_promo_redeem()
             if path == "/api/read":
                 return self._handle_read()
@@ -370,8 +370,12 @@ class Handler(BaseHTTPRequestHandler):
             result = accounts.redeem_promo(self._bearer_token(), code)
         except accounts.AuthError as e:
             return self._json({"ok": False, "error": str(e), "need_login": True}, 401)
+        except accounts.PromoRateLimited as e:
+            return self._json({"ok": False, "error": str(e), "rate_limited": True}, 429)
         except accounts.PromoError as e:
             return self._json({"ok": False, "error": str(e)}, 400)
+        except accounts.PromoUnavailable as e:
+            return self._json({"ok": False, "error": str(e)}, 503)
         except accounts.QuotaError as e:
             return self._json({"ok": False, "error": str(e)}, 503)
         return self._json({"ok": True, **result})

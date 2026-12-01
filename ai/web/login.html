@@ -598,7 +598,7 @@
       const data = await appApi("/api/quota");
       const q = data.quota || {};
       $("#signedQuota").textContent = q.logged_in
-        ? `目前額度：今日免費 ${q.free_remaining} 題 · 一次性 ${q.credits} 題`
+        ? `目前額度：今日免費 ${q.free_remaining} 題 · 一次性 ${q.credits + (q.promo_credits || 0)} 題`
         : "目前以訪客身分使用";
     } catch (e) {
       $("#signedQuota").textContent = "額度讀取失敗，請重新登入";
@@ -620,9 +620,9 @@
     btn.textContent = "兌換中…";
     msg.className = "promo-msg";
     msg.textContent = "";
-    console.debug("[promo] POST /api/promo/redeem", { code });
+    console.debug("[promo] POST /api/redeem", { code });
     try {
-      const data = await appApi("/api/promo/redeem", {
+      const data = await appApi("/api/redeem", {
         method: "POST",
         body: { code },
       });

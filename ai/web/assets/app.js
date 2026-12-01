@@ -353,7 +353,7 @@ function renderQuota() {
     pill.textContent = quota.remaining > 0
       ? `今日可用 ${quota.remaining} 題`
       : "額度已用完";
-    pill.title = `免費 ${quota.free_remaining} 題 · 一次性 ${quota.credits} 題`;
+    pill.title = `免費 ${quota.free_remaining} 題 · 一次性 ${quota.credits + (quota.promo_credits || 0)} 題`;
   } else {
     pill.textContent = quota.remaining > 0
       ? "今日 1 題免費"
@@ -388,7 +388,8 @@ function renderAuthPanels() {
     $("#authSubtitle").textContent = "查看剩餘題數、兌換優惠碼或登出。";
     $("#authWho").textContent = email;
     $("#authQuota").innerHTML = quota
-      ? `今日免費：<strong>${quota.free_remaining}</strong> 題<br>一次性額度：<strong>${quota.credits}</strong> 題`
+      ? `今日免費：<strong>${quota.free_remaining}</strong> 題<br>一次性額度：<strong>${quota.credits + (quota.promo_credits || 0)}</strong> 題`
+        + (quota.promo_credits ? `<br><span class="auth-promo-note">其中 Promo：${quota.promo_credits} 題</span>` : "")
       : "正在讀取額度…";
   } else {
     $("#authTitle").textContent = "登入知幾";
@@ -545,9 +546,9 @@ async function redeemPromo() {
   btn.textContent = "兌換中…";
   msg.className = "auth-msg";
   msg.textContent = "";
-  console.debug("[promo] POST /api/promo/redeem", { code });
+  console.debug("[promo] POST /api/redeem", { code });
   try {
-    const data = await api("/api/promo/redeem", {
+    const data = await api("/api/redeem", {
       method: "POST",
       body: JSON.stringify({ code }),
     });

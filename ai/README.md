@@ -82,9 +82,9 @@ bash ai/start.sh
 ## 登入與每日額度
 
 - **未登入**：每日 1 題。以簽名 cookie（`ly_guest`）記錄當日用量，換日重置。
-- **已登入**：每日 1 題 + **一次性 5 題**。額度存在 Supabase `user_metadata`，登入後第一次查詢額度時發放；5 題用完後，隔日仍有 1 題免費。
+- **已登入**：每日 1 題 + **一次性 5 題**。登入贈送存在 Supabase `user_metadata`，登入後第一次查詢額度時發放；Promo 兌換的題數另存 Upstash，兩邊在 `/api/quota` 合併顯示。
 - 登入頁在 `/login.html`（`noindex`），提供 Email／密碼與 Google 登入，沒有 Apple；登入後回到 `/`。
-- 登入後可輸入優惠碼：前端呼叫後端 `POST /api/promo/redeem`，後端以使用者 token 呼叫 Supabase RPC `redeem_promo_code`（`input_code` 會 trim 並轉大寫）；成功後把題數同步到 `user_metadata` 並回傳新額度。Supabase 需有回傳 `success`／`credits_added` 的 `redeem_promo_code(input_code text)` 函式。IG／Threads 圖示在登入頁底部、首頁底部、帳號面板及額度用完提示出現。
+- 登入後可輸入優惠碼：前端呼叫 `POST /api/redeem`（舊路徑 `/api/promo/redeem` 保留），後端驗證 Supabase token 後，用 Upstash Redis Lua script 原子完成兌換；不再使用 Supabase RPC。錯誤會顯示無效、停用、過期、達上限、已兌換或 Rate Limit。IG／Threads 圖示在登入頁底部、首頁底部、帳號面板及額度用完提示出現。
 - **權限分層**：未登入只能使用精簡版（`/api/read` 的 `detail=detailed` 會回 403）；設定中的供應商、模型、API 金鑰與 Base URL 只限月訂閱用戶編輯。`GET /api/subscription` 會以登入者 Email 查 Stripe active／trialing 訂閱，或接受 `user_metadata.liuyao_subscribed=true`；`POST /api/settings` 也會在後端檢查，非訂閱者只儲存本機占問偏好。
 - 登入由瀏覽器直接呼叫 Supabase Auth（Email／密碼），後端以 `/auth/v1/user` 驗證 access token；額度更新使用使用者自己的 token，不需要 service role key。
 
@@ -94,11 +94,35 @@ bash ai/start.sh
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=sb_publishable_...
 LIUYAO_QUOTA_SECRET=一段隨機字串
+UPSTASH_REDIS_REST_URL=https://your-redis.upstash.io
+UPSTASH_REDIS_REST_TOKEN=...
 # 選用：日後 admin 操作才需要
 SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 ```
 
 Supabase 後台請確認 **Authentication → Providers → Email** 與 **Google** 已開啟；若保留 Email confirmation，註冊後要先收確認信，並把 **Site URL** 與 Google 的 **Redirect URLs** 設為實際網址（本機例：`http://127.0.0.1:8848/login.html`）。
+
+### Promo Code（Upstash Redis）
+
+| Key | 型別 | 用途 |
+|---|---|---|
+| `promo:code:<CODE>` | hash | `credits`、`max_uses`、`used_count`、`active`、`expires_at` |
+| `promo:code:<CODE>:users` | set | 已兌換過此碼的 user id |
+| `promo:user:<USER_ID>:credits` | string／integer | 使用者的 Promo 題數 |
+| `promo:attempts:<USER_ID>` | string／TTL | 10 分鐘內的兌換嘗試次數 |
+| `promo:redemptions` | list | 最近兌換紀錄（JSON，保留 10,000 筆） |
+| `promo:codes` | set | 管理工具列出所有碼 |
+
+兌換由 `ai/liuyao_ai/promo.py` 的 Lua script 一次完成，包含 Rate Limit、有效期、上限、重複領取、次數增加與紀錄寫入。
+
+建立測試碼：
+
+```bash
+python ai/tools/promo_admin.py create WELCOME5 --credits 5
+python ai/tools/promo_admin.py create LIMITED100 --credits 100 --max-uses 10 --days 30
+python ai/tools/promo_admin.py list
+python ai/tools/promo_admin.py redemptions
+```
 
 > 訪客額度靠 cookie，清除 cookie 可以重置；登入額度存在 `user_metadata`，使用者可用自己的 token 修改。兩者都適合入門防護；若要嚴格防止自行加額度／換裝置重複領取，需另接資料庫表（service role）或 Upstash／Vercel KV。
 

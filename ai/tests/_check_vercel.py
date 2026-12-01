@@ -116,6 +116,8 @@ check("subscription 200", r.status_code, 200)
 check("訪客未訂閱", json.loads(r.get_data(as_text=True)).get("subscribed"), False)
 r = Client(flask_app).post("/api/promo/redeem", json={"code": "TEST"})
 check("優惠碼未登入回 401", r.status_code, 401)
+r = Client(flask_app).post("/api/redeem", json={"code": "TEST"})
+check("/api/redeem 未登入回 401", r.status_code, 401)
 r = Client(flask_app).post(
     "/api/read",
     json={"board": data.get("board"), "question": "詳細版測試", "detail": "detailed"},
