@@ -38,7 +38,10 @@ for rel in ("index.html", "login.html", "pricing.html", "billing-success.html",
             "assets/app.css", "assets/app.js",
             "assets/coin-front.png", "assets/coin-back.png",
             "assets/coin-front.webp", "assets/coin-back.webp",
-            "assets/login-quote.webp"):
+            "assets/login-quote.webp", "assets/favicon-32.webp",
+            "assets/favicon-48.webp", "assets/favicon-32.png",
+            "assets/apple-touch-icon.png", "assets/favicon.ico",
+            "assets/logo-mark.webp", "site.webmanifest", "favicon.ico"):
     src = AI_DIR / "web" / rel
     dst = ROOT / "public" / rel
     check(f"public/{rel} 存在", dst.is_file(), True)
@@ -49,7 +52,9 @@ index_html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
 check("public 首頁有品牌", "知幾筆記" in index_html, True)
 check("首頁有猜你可能想問", "猜你可能想問" in index_html, True)
 check("起卦表單預設隱藏", 'id="castForm" hidden' in index_html, True)
-check("首頁有建議問題", "我是不是該換一個跑道了？" in index_html, True)
+check("首頁有建議問題", "未來三個月能否找到工作？" in index_html, True)
+check("首頁有 WebP favicon", "favicon-32.webp" in index_html, True)
+check("首頁有 manifest", "site.webmanifest" in index_html, True)
 check("首頁有 IG", "instagram.com/loongcfu" in index_html, True)
 check("首頁有 Threads", "threads.com/@loongcfu" in index_html, True)
 

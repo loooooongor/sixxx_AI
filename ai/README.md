@@ -96,6 +96,7 @@ SUPABASE_ANON_KEY=sb_publishable_...
 LIUYAO_QUOTA_SECRET=一段隨機字串
 UPSTASH_REDIS_REST_URL=https://your-redis.upstash.io
 UPSTASH_REDIS_REST_TOKEN=...
+LIUYAO_ADMIN_EMAILS=admin@example.com
 # 選用：日後 admin 操作才需要
 SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 ```
@@ -112,6 +113,19 @@ Supabase 後台請確認 **Authentication → Providers → Email** 與 **Google
 | `promo:attempts:<USER_ID>` | string／TTL | 10 分鐘內的兌換嘗試次數 |
 | `promo:redemptions` | list | 最近兌換紀錄（JSON，保留 10,000 筆） |
 | `promo:codes` | set | 管理工具列出所有碼 |
+
+內建碼：
+
+- `ADMINZHIJI50`：50 題，`admin_only`，管理員可重複兌換。
+- `FOLLOW5`：5 題，一般帳號限用一次，管理員可重複。
+
+管理員判定：Supabase `user_metadata.liuyao_admin=true`、`role=admin`，或環境變數 `LIUYAO_ADMIN_EMAILS` 的 Email 清單。
+
+建立／補齊內建碼：
+
+```bash
+python ai/tools/promo_admin.py seed
+```
 
 兌換由 `ai/liuyao_ai/promo.py` 的 Lua script 一次完成，包含 Rate Limit、有效期、上限、重複領取、次數增加與紀錄寫入。
 

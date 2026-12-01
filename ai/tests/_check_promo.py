@@ -38,6 +38,9 @@ def fake_eval(script, keys, args):
     calls.append((keys, args))
     return ["ok", "5", "12"]
 old_eval = promo._eval
+old_command = promo._command
+old_ensure = promo._ensure_default
+promo._command = lambda *args: 1  # 內建碼 EXISTS / 建立查詢
 promo._eval = fake_eval
 try:
     result = promo.redeem("user-1", "welcome5")
@@ -46,8 +49,13 @@ try:
     check("碼已正規化", calls[0][1][4], "WELCOME5")
     check("使用 user id", calls[0][1][0], "user-1")
     check("用戶額度 key", calls[0][0][2], "promo:user:user-1:credits")
+    promo._ensure_default = lambda code: None
+    promo.redeem("user-1", "FOLLOW5", is_admin=True)
+    check("admin 旗標傳入 Lua", calls[1][1][5], "1")
 finally:
     promo._eval = old_eval
+    promo._command = old_command
+    promo._ensure_default = old_ensure
 
 print("\n=== 3. 錯誤映射 ===")
 for status, message in (

@@ -68,6 +68,12 @@ sub = accounts.subscription_status("token")
 check("metadata 可解鎖", sub["subscribed"], True)
 check("訂閱來源", sub["source"], "metadata")
 check("未登入不可解鎖", accounts.subscription_status(None)["subscribed"], False)
+check("一般使用者不是 admin", accounts.is_admin_user({
+    "email": "qa@example.com", "user_metadata": {},
+}), False)
+check("metadata admin 可繞過限制", accounts.is_admin_user({
+    "email": "qa@example.com", "user_metadata": {"liuyao_admin": True},
+}), True)
 
 print("\n=== 4. Promo 額度合併 ===")
 promo_meta = {

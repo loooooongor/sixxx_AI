@@ -23,7 +23,8 @@ def main() -> int:
     DST.mkdir(parents=True, exist_ok=True)
     for page in SRC.glob("*.html"):
         shutil.copy2(page, DST / page.name)
-    for extra in list(SRC.glob("*.txt")) + list(SRC.glob("*.xml")):
+    for extra in (list(SRC.glob("*.txt")) + list(SRC.glob("*.xml"))
+                  + list(SRC.glob("*.webmanifest")) + list(SRC.glob("*.ico"))):
         shutil.copy2(extra, DST / extra.name)
 
     # 逐檔覆寫，避免 rmtree 在有檔案被瀏覽器／防毒鎖住時整個同步失敗。

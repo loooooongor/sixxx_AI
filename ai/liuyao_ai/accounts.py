@@ -369,6 +369,24 @@ def subscription_status(token: str | None) -> dict:
             "status": "", "email": email, "source": "none"}
 
 
+def is_admin_user(user: dict) -> bool:
+    """管理員可用 Admin-only 碼，且可重複兌換。"""
+    if not user:
+        return False
+    meta = user.get("user_metadata") or {}
+    if meta.get("liuyao_admin") is True or str(meta.get("role") or "").lower() == "admin":
+        return True
+    email = str(user.get("email") or "").strip().lower()
+    if not email:
+        return False
+    admins = {
+        item.strip().lower()
+        for item in str(_env("LIUYAO_ADMIN_EMAILS") or "").split(",")
+        if item.strip()
+    }
+    return email in admins
+
+
 def redeem_promo(token: str, code: str) -> dict:
     """以 Upstash Redis 兌換優惠碼；Promo 題數與 Supabase 一般題數分開。"""
     if not token:
@@ -380,7 +398,8 @@ def redeem_promo(token: str, code: str) -> dict:
     if not user_id:
         raise AuthError("登入資料缺少使用者 ID，請重新登入")
 
-    result = promo_store.redeem(user_id, code)
+    result = promo_store.redeem(
+        user_id, code, is_admin=is_admin_user(user))
     quota, _ = check(token, None, consume=False)
     return {
         "success": True,

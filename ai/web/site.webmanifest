@@ -1,0 +1,13 @@
+{
+  "name": "知幾 AI 六爻解讀",
+  "short_name": "知幾",
+  "description": "執業卦師訓練的 AI 六爻解讀",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fdf8f0",
+  "theme_color": "#c2410c",
+  "icons": [
+    { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -32,7 +32,9 @@ def main() -> int:
     create.add_argument("--max-uses", type=int, default=0, help="0 = 不限")
     create.add_argument("--days", type=int, default=0, help="0 = 不過期")
     create.add_argument("--inactive", action="store_true")
+    create.add_argument("--admin-only", action="store_true", help="只允許管理員兌換")
 
+    sub.add_parser("seed", help="建立內建 ADMINZHIJI50 / FOLLOW5")
     sub.add_parser("list", help="列出優惠碼")
     sub.add_parser("redemptions", help="最近兌換紀錄")
 
@@ -52,8 +54,14 @@ def main() -> int:
             max_uses=args.max_uses,
             active=not args.inactive,
             expires_at=expires_at,
+            admin_only=args.admin_only,
         )
         print(item)
+        return 0
+
+    if args.command == "seed":
+        for item in promo.seed_defaults():
+            print(item)
         return 0
 
     if args.command == "list":

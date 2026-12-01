@@ -26,6 +26,11 @@ CODE_RE = re.compile(r"^[A-Z0-9_-]{1,32}$")
 RATE_WINDOW_SECONDS = 600
 RATE_MAX_ATTEMPTS = 8
 
+DEFAULT_CODES = {
+    "ADMINZHIJI50": {"credits": 50, "admin_only": True, "active": True},
+    "FOLLOW5": {"credits": 5, "admin_only": False, "active": True},
+}
+
 REDEEM_SCRIPT = r"""
 local codeKey = KEYS[1]
 local usersKey = KEYS[2]
@@ -37,12 +42,13 @@ local now = tonumber(ARGV[2])
 local window = tonumber(ARGV[3])
 local maxAttempts = tonumber(ARGV[4])
 local code = ARGV[5]
+local isAdmin = ARGV[6]
 
 local attempts = tonumber(redis.call('INCR', attemptsKey))
 if attempts == 1 then
   redis.call('EXPIRE', attemptsKey, window)
 end
-if attempts > maxAttempts then
+if isAdmin ~= '1' and attempts > maxAttempts then
   return {'rate_limited'}
 end
 
@@ -60,11 +66,16 @@ end
 
 local maxUses = tonumber(redis.call('HGET', codeKey, 'max_uses') or '0')
 local used = tonumber(redis.call('HGET', codeKey, 'used_count') or '0')
-if maxUses > 0 and used >= maxUses then
+if isAdmin ~= '1' and maxUses > 0 and used >= maxUses then
   return {'used_up'}
 end
 
-if redis.call('SISMEMBER', usersKey, userId) == 1 then
+local adminOnly = redis.call('HGET', codeKey, 'admin_only') or '0'
+if adminOnly == '1' and isAdmin ~= '1' then
+  return {'not_found'}
+end
+
+if isAdmin ~= '1' and redis.call('SISMEMBER', usersKey, userId) == 1 then
   return {'already'}
 end
 
@@ -200,6 +211,23 @@ def _attempts_key(user_id: str) -> str:
     return f"promo:attempts:{user_id}"
 
 
+def _ensure_default(code: str) -> None:
+    """內建碼不存在時自動建立；已存在則保留管理員的設定。"""
+    spec = DEFAULT_CODES.get(code)
+    if not spec:
+        return
+    key = _code_key(code)
+    if _command("EXISTS", key):
+        return
+    upsert_code(
+        code,
+        credits=spec["credits"],
+        max_uses=0,
+        active=spec["active"],
+        admin_only=spec["admin_only"],
+    )
+
+
 def get_credits(user_id: str) -> int:
     if not configured() or not user_id:
         return 0
@@ -223,11 +251,16 @@ def consume(user_id: str, amount: int = 1) -> int:
         return -1
 
 
-def redeem(user_id: str, code: str) -> dict:
-    """兌換優惠碼；所有檢查與寫入在同一個 Redis Lua script 完成。"""
+def redeem(user_id: str, code: str, is_admin: bool = False) -> dict:
+    """兌換優惠碼；所有檢查與寫入在同一個 Redis Lua script 完成。
+
+    is_admin=True 時跳過 Rate Limit、每人一次與 max_uses 限制；
+    `admin_only` 的碼仍只允許 admin 使用。
+    """
     if not user_id:
         raise PromoError("請先登入")
     normalized = normalize_code(code)
+    _ensure_default(normalized)
     try:
         result = _eval(
             REDEEM_SCRIPT,
@@ -239,7 +272,7 @@ def redeem(user_id: str, code: str) -> dict:
                 _attempts_key(user_id),
             ],
             [user_id, int(time.time()), RATE_WINDOW_SECONDS,
-             RATE_MAX_ATTEMPTS, normalized],
+             RATE_MAX_ATTEMPTS, normalized, "1" if is_admin else "0"],
         )
     except PromoUnavailable:
         raise
@@ -268,7 +301,8 @@ def redeem(user_id: str, code: str) -> dict:
 
 
 def upsert_code(code: str, credits: int, max_uses: int = 0,
-                active: bool = True, expires_at: int = 0) -> dict:
+                active: bool = True, expires_at: int = 0,
+                admin_only: bool = False) -> dict:
     """建立或更新優惠碼（管理／測試用，不會重置已使用次數）。"""
     normalized = normalize_code(code)
     if credits <= 0:
@@ -282,10 +316,20 @@ def upsert_code(code: str, credits: int, max_uses: int = 0,
         "max_uses", max_uses,
         "active", "1" if active else "0",
         "expires_at", expires_at,
+        "admin_only", "1" if admin_only else "0",
     )
     _command("HSETNX", key, "used_count", 0)
     _command("SADD", "promo:codes", normalized)
     return get_code(normalized) or {}
+
+
+def seed_defaults() -> list[dict]:
+    """建立內建兩個碼；已存在時不改動（可用 promo_admin.py seed 執行）。"""
+    output = []
+    for code, spec in DEFAULT_CODES.items():
+        _ensure_default(code)
+        output.append(get_code(code))
+    return output
 
 
 def get_code(code: str) -> dict:
@@ -301,6 +345,7 @@ def get_code(code: str) -> dict:
         "used_count": int(data.get("used_count") or 0),
         "active": data.get("active") == "1",
         "expires_at": int(data.get("expires_at") or 0),
+        "admin_only": data.get("admin_only") == "1",
     }
 
 

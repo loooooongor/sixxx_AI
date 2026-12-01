@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **品牌圖示**: 以黑色「知幾」標誌產生 WebP favicon（32／48）、PNG／ICO fallback、Apple Touch Icon 與 web manifest；首頁、登入、方案與付款完成頁皆已套用。
+- **Promo 內建碼**: `ADMINZHIJI50`（50 題、admin-only、管理員可重複）與 `FOLLOW5`（5 題、一般帳號一次）；管理員可由 Supabase metadata 或 `LIUYAO_ADMIN_EMAILS` 判定。
 - **先問再取卦（首頁流程）**: 首頁不再先顯示性別與報數／銅錢，改為「猜你可能想問」四條示例與問題輸入；使用者送出問題後才進入起卦步驟（性別、起卦方式、數字／銅錢），可「改問題」返回。起卦成功才顯示卦盤與解讀。
 - **權限分層（詳細版／自訂 API）**: 未登入只能使用精簡版，詳細版需登入；設定中的供應商、模型、API 金鑰與 Base URL 只限 **月訂閱** 用戶編輯（`GET /api/subscription` 以 Supabase 使用者 Email 查 Stripe active／trialing 訂閱，或 `liuyao_subscribed` metadata）。後端同步擋住 `/api/settings` 與未登入的詳細版請求，避免只改前端繞過；本機開發另保留 localhost 設定例外。
 - **優惠碼與社交**: 優惠碼改用 Upstash Redis + Lua 原子兌換（`POST /api/redeem`），不再使用 Supabase RPC；支援大小寫不敏感、期限、`max_uses`、同人重複領取、Rate Limit、兌換紀錄與 Promo 題數。登入贈送由 10 題改為 **5 題**。IG／Threads 圖示加入登入頁底部、首頁內容區底部、帳號面板，以及額度用完提示；訪客用完每日 1 題時提示註冊，登入者用完 5 題時提示追蹤社交並兌換優惠碼。
