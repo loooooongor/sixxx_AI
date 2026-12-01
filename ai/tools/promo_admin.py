@@ -42,8 +42,8 @@ def main() -> int:
     get.add_argument("code")
 
     args = parser.parse_args()
-    if not promo.configured():
-        print("請先設定 UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN")
+    if not promo.available():
+        print("請先設定 UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN（或在本機使用 SQLite fallback）")
         return 1
 
     if args.command == "create":

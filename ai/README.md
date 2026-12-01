@@ -116,10 +116,10 @@ Supabase 後台請確認 **Authentication → Providers → Email** 與 **Google
 
 內建碼：
 
-- `ADMINZHIJI50`：50 題，`admin_only`，管理員可重複兌換。
-- `FOLLOW5`：5 題，一般帳號限用一次，管理員可重複。
+- `ADMINZHIJI50`：50 題，一般帳號限用一次；管理員可重複兌換。
+- `FOLLOW5`：5 題，一般帳號限用一次；管理員可重複。
 
-管理員判定：Supabase `user_metadata.liuyao_admin=true`、`role=admin`，或環境變數 `LIUYAO_ADMIN_EMAILS` 的 Email 清單。
+管理員判定：Supabase `user_metadata.liuyao_admin=true`、`role=admin`，或環境變數 `LIUYAO_ADMIN_EMAILS` 的 Email 清單。若要把某個碼設為 admin-only，建立時加 `--admin-only`。
 
 建立／補齊內建碼：
 
@@ -127,7 +127,7 @@ Supabase 後台請確認 **Authentication → Providers → Email** 與 **Google
 python ai/tools/promo_admin.py seed
 ```
 
-兌換由 `ai/liuyao_ai/promo.py` 的 Lua script 一次完成，包含 Rate Limit、有效期、上限、重複領取、次數增加與紀錄寫入。
+兌換由 `ai/liuyao_ai/promo.py` 的 Lua script 一次完成，包含 Rate Limit、有效期、上限、重複領取、次數增加與紀錄寫入。若本機沒有 Upstash，會自動使用 `ai/data/promo.local.sqlite3` 作開發後備；Vercel 仍必須設定 Upstash，否則回 503。
 
 建立測試碼：
 

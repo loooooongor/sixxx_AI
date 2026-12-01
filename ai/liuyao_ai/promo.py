@@ -19,6 +19,8 @@ from typing import Any
 
 import httpx
 
+from . import promo_local as local_store
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 log = logging.getLogger("liuyao.promo")
 
@@ -27,7 +29,7 @@ RATE_WINDOW_SECONDS = 600
 RATE_MAX_ATTEMPTS = 8
 
 DEFAULT_CODES = {
-    "ADMINZHIJI50": {"credits": 50, "admin_only": True, "active": True},
+    "ADMINZHIJI50": {"credits": 50, "admin_only": False, "active": True},
     "FOLLOW5": {"credits": 5, "admin_only": False, "active": True},
 }
 
@@ -155,6 +157,15 @@ def configured() -> bool:
     return bool(_base_url() and _token())
 
 
+def _use_local() -> bool:
+    """沒有 Upstash 時，本機用 SQLite；Vercel 仍要求設定 Upstash。"""
+    return not configured() and not os.environ.get("VERCEL")
+
+
+def available() -> bool:
+    return configured() or _use_local()
+
+
 def normalize_code(code: str) -> str:
     normalized = (code or "").strip().upper()
     if not normalized:
@@ -216,6 +227,17 @@ def _ensure_default(code: str) -> None:
     spec = DEFAULT_CODES.get(code)
     if not spec:
         return
+    if _use_local():
+        if local_store.get_code(code):
+            return
+        upsert_code(
+            code,
+            credits=spec["credits"],
+            max_uses=0,
+            active=spec["active"],
+            admin_only=spec["admin_only"],
+        )
+        return
     key = _code_key(code)
     if _command("EXISTS", key):
         return
@@ -229,7 +251,11 @@ def _ensure_default(code: str) -> None:
 
 
 def get_credits(user_id: str) -> int:
-    if not configured() or not user_id:
+    if not user_id:
+        return 0
+    if _use_local():
+        return local_store.get_credits(user_id)
+    if not configured():
         return 0
     try:
         value = _command("GET", _user_credits_key(user_id))
@@ -243,6 +269,8 @@ def consume(user_id: str, amount: int = 1) -> int:
     """原子扣 Promo 題數；成功回傳剩餘，沒有額度回傳 -1。"""
     if amount <= 0:
         return get_credits(user_id)
+    if _use_local():
+        return local_store.consume(user_id, amount)
     try:
         value = _eval(CONSUME_SCRIPT, [_user_credits_key(user_id)], [amount])
         return int(value)
@@ -261,6 +289,24 @@ def redeem(user_id: str, code: str, is_admin: bool = False) -> dict:
         raise PromoError("請先登入")
     normalized = normalize_code(code)
     _ensure_default(normalized)
+    if _use_local():
+        result = local_store.redeem(user_id, normalized, is_admin=is_admin)
+        if result.get("success"):
+            return result
+        status = result.get("error") or ""
+        if status == "rate_limited":
+            raise PromoRateLimited("嘗試次數過多，請 10 分鐘後再試")
+        if status == "not_found":
+            raise PromoError("優惠碼無效")
+        if status == "inactive":
+            raise PromoError("優惠碼已停用")
+        if status == "expired":
+            raise PromoError("優惠碼已過期")
+        if status == "used_up":
+            raise PromoError("優惠碼已達使用上限")
+        if status == "already":
+            raise PromoError("你已兌換過此碼")
+        raise PromoUnavailable("兌換服務回應格式錯誤")
     try:
         result = _eval(
             REDEEM_SCRIPT,
@@ -309,6 +355,11 @@ def upsert_code(code: str, credits: int, max_uses: int = 0,
         raise ValueError("credits 必須大於 0")
     if max_uses < 0:
         raise ValueError("max_uses 不可小於 0")
+    if _use_local():
+        return local_store.upsert_code(
+            normalized, credits=credits, max_uses=max_uses,
+            active=active, expires_at=expires_at, admin_only=admin_only,
+        )
     key = _code_key(normalized)
     _command(
         "HSET", key,
@@ -334,6 +385,8 @@ def seed_defaults() -> list[dict]:
 
 def get_code(code: str) -> dict:
     normalized = normalize_code(code)
+    if _use_local():
+        return local_store.get_code(normalized)
     values = _command("HGETALL", _code_key(normalized))
     if not values:
         return {}
@@ -350,6 +403,8 @@ def get_code(code: str) -> dict:
 
 
 def list_codes() -> list[dict]:
+    if _use_local():
+        return local_store.list_codes()
     codes = _command("SMEMBERS", "promo:codes") or []
     output = []
     for code in codes:
@@ -363,6 +418,8 @@ def list_codes() -> list[dict]:
 
 
 def recent_redemptions(limit: int = 20) -> list[dict]:
+    if _use_local():
+        return local_store.recent_redemptions(limit)
     rows = _command("LRANGE", "promo:redemptions", -limit, -1) or []
     output = []
     for raw in rows:

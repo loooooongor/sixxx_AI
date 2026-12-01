@@ -13,6 +13,9 @@ for p in (str(AI_DIR), str(AI_DIR.parent / "src")):
 
 from liuyao_ai import promo  # noqa: E402
 
+# 單元測試先走 Redis code path；local SQLite 在下面另測。
+promo._use_local = lambda: False
+
 fails = []
 
 
@@ -99,6 +102,37 @@ try:
     check("原子扣減回 4", promo.consume("user-1", 1), 4)
 finally:
     promo._eval = old_eval
+
+print("\n=== 5. 本機 SQLite fallback ===")
+import os
+import tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ["LIUYAO_PROMO_DB"] = str(Path(tmp) / "promo.sqlite3")
+    promo._use_local = lambda: True
+    try:
+        promo.upsert_code("LOCAL5", 5)
+        r = promo.redeem("local-user", " local5 ")
+        check("本機兌換成功", r["credits_added"], 5)
+        check("本機 Promo 餘額", promo.get_credits("local-user"), 5)
+        try:
+            promo.redeem("local-user", "LOCAL5")
+            check("本機重複領取要失敗", False, True)
+        except promo.PromoError as e:
+            check("本機重複訊息", "已兌換" in str(e), True)
+        promo.upsert_code("ADMINLOCAL", 50, admin_only=True)
+        try:
+            promo.redeem("local-user", "ADMINLOCAL")
+            check("admin-only 擋一般用戶", False, True)
+        except promo.PromoError:
+            check("admin-only 擋一般用戶", True)
+        r = promo.redeem("local-user", "ADMINLOCAL", is_admin=True)
+        check("admin-only 允 admin", r["credits_added"], 50)
+        check("admin 可重複", promo.redeem("local-user", "ADMINLOCAL", is_admin=True)["credits_added"], 50)
+        check("本機扣減", promo.consume("local-user", 1), 104)
+    finally:
+        promo._use_local = lambda: False
 
 print()
 if fails:
