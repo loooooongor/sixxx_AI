@@ -196,9 +196,25 @@ console.log("\n=== 4. 陰陽爻渲染 ===");
 check("陽爻條", out.includes('class="h-bars yang"'));
 check("陰爻條", out.includes('class="h-bars yin"'));
 
-/* ───────── 5. 歷史紀錄 ───────── */
+/* ───────── 5. 先問再取卦 ───────── */
 
-console.log("\n=== 5. 本機紀錄 ===");
+console.log("\n=== 5. 先問再取卦 ===");
+const S0 = get("S");
+check("初始為提問階段", S0.stage, "ask");
+check("起卦表單初始隱藏", registry.get("#castForm").hidden, true);
+const promptEl = registry.get("#prompt");
+promptEl.value = "我是不是該換一個跑道了？";
+get("enterCastStage")();
+check("送出問題後進入起卦", S0.stage, "cast");
+check("起卦表單顯示", registry.get("#castForm").hidden, false);
+check("起卦時收起輸入列", registry.get(".dock").hidden, true);
+get("backToAsk")();
+check("可返回改問題", S0.stage, "ask");
+check("返回後輸入列恢復", registry.get(".dock").hidden, false);
+
+/* ───────── 6. 歷史紀錄 ───────── */
+
+console.log("\n=== 6. 本機紀錄 ===");
 const addHistory = get("addHistory");
 addHistory({
   id: "t1", question: "測試占問", board,

@@ -20,6 +20,8 @@ const S = {
   history: [],            // localStorage 紀錄
   activeHistoryId: null,
   pendingRead: null,      // 設定金鑰後要補跑的解讀
+  stage: "ask",           // ask | cast | read
+  pendingQuestion: "",    // 已問、尚未起卦的問題
 };
 
 const prefs = {
@@ -738,7 +740,8 @@ function boot() {
   syncPrefsUI();
   autosize();
   $("#prefWhen").value = prefs.when || nowLocalInput();
-  $("#prompt").placeholder = "寫下所問何事…";
+  $("#prompt").placeholder = "寫下你想問的事…";
+  showAskStage();
 
   loadServerInfo();
   initAuth();
@@ -845,6 +848,17 @@ function bindEvents() {
   });
 
   $("#castMethod").addEventListener("change", onCastMethodChange);
+  $("#btnCast").addEventListener("click", startFromForm);
+  $("#btnBackAsk").addEventListener("click", backToAsk);
+  $$(".suggest-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prompt = $("#prompt");
+      prompt.value = btn.dataset.question || btn.textContent.trim();
+      prompt.focus();
+      autosize();
+      clearCastError();
+    });
+  });
   $("#btnTossCoin").addEventListener("click", tossNextLine);
   $$("#castGender .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => setGender(btn.dataset.gender));
@@ -932,10 +946,91 @@ function handleSubmit() {
   }
   if (S.busy) return;
   if (!S.board) {
-    startFromForm();
+    if (S.stage === "cast") startFromForm();
+    else enterCastStage();
   } else {
     sendFollowup(text);
   }
+}
+
+function showAskStage() {
+  S.stage = "ask";
+  S.pendingQuestion = "";
+  const ask = $("#askStart");
+  const cast = $("#castForm");
+  const jump = $("#seoJump");
+  const dock = $(".dock");
+  if (ask) ask.hidden = false;
+  if (cast) cast.hidden = true;
+  if (jump) jump.hidden = false;
+  if (dock) dock.hidden = false;
+  $("#empty").hidden = false;
+  $("#thread").hidden = true;
+  showSeo(true);
+}
+
+function showCastStage() {
+  S.stage = "cast";
+  const ask = $("#askStart");
+  const cast = $("#castForm");
+  const jump = $("#seoJump");
+  const dock = $(".dock");
+  if (ask) ask.hidden = true;
+  if (cast) cast.hidden = false;
+  if (jump) jump.hidden = true;
+  if (dock) dock.hidden = true;
+  $("#empty").hidden = false;
+  $("#thread").hidden = true;
+  showSeo(false);
+  const q = $("#castQuestion");
+  if (q) q.textContent = S.pendingQuestion;
+  const castBtn = $("#btnCast");
+  if (castBtn) castBtn.disabled = false;
+  clearCastError();
+}
+
+function showReadStage() {
+  S.stage = "read";
+  S.pendingQuestion = "";
+  const ask = $("#askStart");
+  const cast = $("#castForm");
+  const dock = $(".dock");
+  if (ask) ask.hidden = true;
+  if (cast) cast.hidden = true;
+  if (dock) dock.hidden = false;
+  $("#empty").hidden = true;
+  $("#thread").hidden = false;
+  showSeo(false);
+}
+
+function enterCastStage() {
+  const text = $("#prompt").value.trim();
+  if (!text) {
+    flashWarn("先寫下所問何事。");
+    $("#prompt").focus();
+    return;
+  }
+  S.pendingQuestion = text;
+  showCastStage();
+  if (!prefs.gender && $("#castGender .seg-btn")) {
+    $("#castGender .seg-btn").focus();
+  } else if (prefs.mode === "numbers") {
+    const first = $$(".num-input").find((el) => !el.value);
+    (first || $("#numLines .num-input")).focus();
+  } else {
+    $("#btnTossCoin").focus();
+  }
+}
+
+function backToAsk() {
+  showAskStage();
+  const prompt = $("#prompt");
+  if (prompt) {
+    prompt.focus();
+    autosize();
+  }
+  const vp = $("#viewport");
+  if (vp) vp.scrollTop = 0;
 }
 
 function buildCastBody(question) {
@@ -960,6 +1055,8 @@ async function startCast(question) {
   if (S.busy) return;
   const epoch = ++S.epoch;
   setBusyUI(true, "起卦・排盤中…");
+  const castBtn = $("#btnCast");
+  if (castBtn) castBtn.disabled = true;
   $("#dockWarn").hidden = true;
   $("#empty").hidden = true;
   $("#thread").hidden = false;
@@ -1003,6 +1100,7 @@ async function startCast(question) {
     autosize();
     $("#prompt").placeholder = "針對此卦追問…";
     updateHeader();
+    showReadStage();
     scrollBottom(true);
 
     if (!llmConfigured()) {
@@ -1018,9 +1116,10 @@ async function startCast(question) {
     if (!S.board) {
       $("#thread").innerHTML = "";
       $("#thread").hidden = true;
-      $("#empty").hidden = false;
-      showSeo(true);
+      showCastStage();
+      showCastError(e.message || String(e));
     }
+    if (castBtn) castBtn.disabled = false;
     flashWarn(e.message || String(e), 6000);
   }
 }
@@ -1694,10 +1793,10 @@ function onCastMethodChange() {
 }
 
 function startFromForm() {
-  const question = $("#prompt").value.trim();
+  const question = (S.pendingQuestion || $("#prompt").value).trim();
   if (!question) {
-    showCastError("請先在下方寫下所問何事。");
-    $("#prompt").focus();
+    showCastError("請先寫下所問何事。");
+    backToAsk();
     return;
   }
   if (!prefs.gender) {
@@ -2061,6 +2160,7 @@ function restoreHistory(item) {
 
   $("#empty").hidden = true;
   $("#thread").hidden = false;
+  showReadStage();
   $("#thread").innerHTML = "";
   showSeo(false);
   $("#thread").appendChild(userRow(item.question, castStamp(item.board)));
@@ -2128,7 +2228,7 @@ function resetChat() {
   thread.innerHTML = "";
   thread.hidden = true;
   $("#empty").hidden = false;
-  showSeo(true);
+  showAskStage();
   $("#prompt").value = "";
   $("#prompt").placeholder = "寫下所問何事…";
   resetCastDraft();

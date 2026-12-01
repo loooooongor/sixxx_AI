@@ -47,6 +47,9 @@ for rel in ("index.html", "login.html", "pricing.html", "billing-success.html",
 
 index_html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
 check("public 首頁有品牌", "知幾筆記" in index_html, True)
+check("首頁有猜你可能想問", "猜你可能想問" in index_html, True)
+check("起卦表單預設隱藏", 'id="castForm" hidden' in index_html, True)
+check("首頁有建議問題", "我是不是該換一個跑道了？" in index_html, True)
 check("首頁有 IG", "instagram.com/loongcfu" in index_html, True)
 check("首頁有 Threads", "threads.com/@loongcfu" in index_html, True)
 
