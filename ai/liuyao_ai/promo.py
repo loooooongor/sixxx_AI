@@ -146,11 +146,19 @@ def _env(name: str, default: str = "") -> str:
 
 
 def _base_url() -> str:
-    return (_env("UPSTASH_REDIS_REST_URL") or _env("LIUYAO_REDIS_URL")).rstrip("/")
+    return (
+        _env("UPSTASH_REDIS_REST_URL")
+        or _env("KV_REST_API_URL")
+        or _env("LIUYAO_REDIS_URL")
+    ).rstrip("/")
 
 
 def _token() -> str:
-    return _env("UPSTASH_REDIS_REST_TOKEN") or _env("LIUYAO_REDIS_TOKEN")
+    return (
+        _env("UPSTASH_REDIS_REST_TOKEN")
+        or _env("KV_REST_API_TOKEN")
+        or _env("LIUYAO_REDIS_TOKEN")
+    )
 
 
 def configured() -> bool:
