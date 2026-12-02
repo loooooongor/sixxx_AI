@@ -50,7 +50,8 @@ for rel in ("index.html", "login.html", "pricing.html", "billing-success.html",
 
 index_html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
 check("public 首頁有品牌", "知幾筆記" in index_html, True)
-check("首頁有猜你可能想問", "猜你可能想問" in index_html, True)
+check("首頁有提問標題", "此刻，你想問甚麼？" in index_html, True)
+check("首頁移除引導句", "先問，再取卦" not in index_html and "猜你可能想問" not in index_html, True)
 check("起卦表單預設隱藏", 'id="castForm" hidden' in index_html, True)
 check("首頁有建議問題", "未來三個月能否找到工作？" in index_html, True)
 check("首頁有 WebP favicon", "favicon-32.webp" in index_html, True)
