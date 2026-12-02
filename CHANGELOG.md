@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **SEO（AI 六爻占卜）**: 首頁 Title 改為「AI 六爻占卜｜執業卦師訓練的六爻解卦｜知幾」，H1 改為「AI 六爻占卜：執業卦師訓練的六爻解讀」，Meta／OG／Twitter／JSON-LD 與 FAQ 同步加入完整關鍵字；保留「六爻占卜」、「六爻解卦」與卦師訓練定位。
 - **Promo 本機後備**: 沒有 Upstash 設定的本機環境自動使用 SQLite `ai/data/promo.local.sqlite3`，方便測試；Vercel 仍要求 Upstash，缺設定回 503。
 - **品牌圖示**: 以黑色「知幾」標誌產生 WebP favicon（32／48）、PNG／ICO fallback、Apple Touch Icon 與 web manifest；首頁、登入、方案與付款完成頁皆已套用。
 - **Promo 內建碼**: `ADMINZHIJI50`（50 題，一般帳號一次）與 `FOLLOW5`（5 題，一般帳號一次）；管理員可重複兌換，判定可由 Supabase metadata 或 `LIUYAO_ADMIN_EMAILS`。

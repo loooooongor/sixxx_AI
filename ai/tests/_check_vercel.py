@@ -67,7 +67,9 @@ check("有 meta description", bool(desc), True)
 if desc:
     check("description 長度 60–120", 60 <= len(desc.group(1)) <= 120, True)
 check("唯一 h1", len(re.findall(r"<h1[\s>]", index_html)), 1)
-check("內容區 h1 有主關鍵字", "執業卦師訓練的 AI 六爻解讀" in index_html, True)
+check("內容區 h1 有 AI 六爻占卜", "AI 六爻占卜：執業卦師訓練的六爻解讀" in index_html, True)
+check("title 有 AI 六爻占卜", "AI 六爻占卜" in title.group(1) if title else False, True)
+check("meta 有 AI 六爻占卜", 'name="description" content="知幾 AI 六爻占卜' in index_html, True)
 check("FAQ 為靜態 HTML", index_html.count("<details"), 8)
 faq_ld = [b for b in re.findall(
     r'<script type="application/ld\+json">(.*?)</script>', index_html, re.S)
