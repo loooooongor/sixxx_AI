@@ -58,6 +58,8 @@ check("首頁有 WebP favicon", "favicon-32.webp" in index_html, True)
 check("首頁有 manifest", "site.webmanifest" in index_html, True)
 check("首頁有執業卦師介紹", "祥師兄：以實戰論證真理" in index_html, True)
 check("有 Person schema", '"@type":"Person"' in index_html, True)
+check("卦師介紹在社交上方",
+      index_html.find('id="practitioner"') < index_html.find('class="seo-social"'), True)
 check("首頁有 IG", "instagram.com/loongcfu" in index_html, True)
 check("首頁有 Threads", "threads.com/@loongcfu" in index_html, True)
 
