@@ -2119,7 +2119,6 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 22px 24px;
   background: #fff;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
   border-radius: 12px;
 }
 .practitioner-kicker {
@@ -2129,35 +2128,13 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .practitioner h2 {
   margin: 0 0 10px;
+  padding-left: 0;
+  border-left: 0;
   font-size: 21px;
 }
 .practitioner-lead {
   color: var(--ink);
   font-weight: 500;
-}
-.practitioner-facts {
-  display: flex; flex-wrap: wrap; gap: 8px;
-  margin: 16px 0 14px !important;
-  padding: 0 !important;
-  list-style: none;
-}
-.practitioner-facts li {
-  flex: 1 1 140px;
-  margin: 0 !important;
-  padding: 9px 11px;
-  background: rgba(255, 255, 255, .65);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.practitioner-facts strong {
-  display: block;
-  font-size: 12px;
-}
-.practitioner-facts span {
-  display: block;
-  margin-top: 2px;
-  font-size: 10.5px;
-  color: var(--ink-3);
 }
 @media (max-width: 620px) {
   .practitioner { padding: 18px 16px; }
