@@ -93,6 +93,25 @@ def consume(user_id: str, amount: int = 1) -> int:
             raise
 
 
+def refund(user_id: str, amount: int = 1) -> int:
+    """退回一次已扣的 Promo 題數（拒答時用）。"""
+    if amount <= 0:
+        return get_credits(user_id)
+    with _LOCK, closing(_conn()) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO promo_credits (user_id, credits) VALUES (?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET credits = credits + excluded.credits",
+                (user_id, amount),
+            )
+            conn.execute("COMMIT")
+            return get_credits(user_id)
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+
 def redeem(user_id: str, code: str, is_admin: bool = False) -> dict:
     now = int(time.time())
     with _LOCK, closing(_conn()) as conn:

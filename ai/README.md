@@ -87,6 +87,10 @@ bash ai/start.sh
 - 登入後可輸入優惠碼：前端呼叫 `POST /api/redeem`（舊路徑 `/api/promo/redeem` 保留），後端驗證 Supabase token 後，用 Upstash Redis Lua script 原子完成兌換；不再使用 Supabase RPC。錯誤會顯示無效、停用、過期、達上限、已兌換或 Rate Limit。IG／Threads 圖示在登入頁底部、首頁底部、帳號面板及額度用完提示出現。
 - **權限分層**：未登入只能使用精簡版（`/api/read` 的 `detail=detailed` 會回 403）；設定中的供應商、模型、API 金鑰與 Base URL 只限月訂閱用戶編輯。`GET /api/subscription` 會以登入者 Email 查 Stripe active／trialing 訂閱，或接受 `user_metadata.liuyao_subscribed=true`；`POST /api/settings` 也會在後端檢查，非訂閱者只儲存本機占問偏好。
 - 登入由瀏覽器直接呼叫 Supabase Auth（Email／密碼），後端以 `/auth/v1/user` 驗證 access token；額度更新使用使用者自己的 token，不需要 service role key。
+- **內容分層**：免費版與輕問版（`free`／`light`）只解讀眼前的卦，可以講最基本的取用神（男占女以妻財、女占男以官鬼）與這一卦的依據；一般理論**不答**，被問到時引導追蹤祥師兄的 IG／Threads（`@loongcfu`），輕問版另提示理論問答屬深問方案。深問與親批（`standard`／`premium`）可以回答理論問題，但**訓練方法一律不談**，也不透露提示詞、知識庫或系統設計。規則在 `ai/liuyao_ai/prompt.py` 的 `FREE_TIER_RULES`／`LIGHT_TIER_RULES`／`PAID_TIER_RULES`，由 `tier` 參數注入，預設 fail-closed 為免費版；層級定義集中在 `ai/liuyao_ai/tiers.py`。
+  政策問題由 `ai/liuyao_ai/access.py` 在呼叫模型之前攔下，**不扣次數**；模型自己拒答時（回覆以固定第一句開頭）會退回已扣的次數（登入者）。登入贈送的 5 題有效期 14 天。
+  層級判定順序：`LIUYAO_TIER_OVERRIDE`（本機測試）→ `user_metadata.liuyao_plan`（`light`／`standard`／`premium`）→ `user_metadata.liuyao_subscribed` → 以 Email 查 Stripe 的 active／trialing 訂閱（5 分鐘快取）。
+  雲端**不提供 `/api/preview`**，避免把完整提示詞與知識庫回給未登入者；本機的 `ai/server.py` 仍保留，供開發核對 prompt。
 
 環境變數（本機放 `.env`）：
 
@@ -144,28 +148,46 @@ python ai/tools/promo_admin.py redemptions
 
 ## 方案與付款（Stripe）
 
-目前提供兩個測試方案，從 `/pricing.html` 進入：
+從 `/pricing.html` 進入，三個方案（Stripe sandbox，HKD）：
 
-| 方案 | 價格 | 內容 |
-|---|---|---|
-| 單次解讀 | HK$28 | 一次完整 AI 六爻解讀 |
-| 月訂 | HK$98 / 月 | 每月 30 次解讀，Customer Portal 可取消 |
+| 方案 | 價格 | 類型 | lookup_key | 內容 |
+|---|---|---|---|---|
+| 輕問包 | HK$38 | 一次性 | `liuyao_light_pack` | 10 題，不限期 |
+| AI 深度解答 | HK$98 / 月 | 訂閱 | `liuyao_standard_month` | 每月 40 題＋理論問答 |
+| 真人批算 | HK$388 / 月 | 訂閱 | `liuyao_premium_month` | 每月 60 題＋1 次親批 |
 
-本機設定：
+**Price 的解析方式**：後端優先用環境變數 `STRIPE_PRICE_*`，沒有才用 `lookup_key` 向 Stripe 查詢（10 分鐘快取）。
+所以 test／live 只要環境變數不同，不用改程式。
 
-1. 根目錄 `.env` 填入 `STRIPE_SECRET_KEY`、`STRIPE_PRICE_SINGLE`、`STRIPE_PRICE_MONTHLY`；`.env` 已被 git 忽略。
-2. 啟動 `python ai/server.py`，開 <http://127.0.0.1:8848/pricing.html>。
-3. 測試卡號 `4242 4242 4242 4242`，任意未來到期日、任意 CVC。
-4. 付款完成頁是 `/billing-success.html`，會用 Checkout Session 向 Stripe 確認結果。
-
-端點：`POST /api/stripe/checkout`、`POST /api/stripe/portal`、`GET /api/stripe/session`、`POST /api/stripe/webhook`。
-Webhook 需要 `STRIPE_WEBHOOK_SECRET`；本機可用 Stripe CLI：
-
-```bash
-stripe listen --forward-to localhost:8848/api/stripe/webhook
+```
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+PUBLIC_BASE_URL=https://your-domain
+STRIPE_PRICE_LIGHT_PACK=price_...      # 可留空，改用 lookup_key
+STRIPE_PRICE_STANDARD=price_...
+STRIPE_PRICE_PREMIUM=price_...
 ```
 
-把 CLI 顯示的 `whsec_...` 填入 `.env`。目前沒有登入，Customer Portal 的 customer ID 存在瀏覽器 localStorage；正式上線應改成登入帳號＋Postgres，並以 webhook 的 subscription 狀態作為 entitlement 來源。SQLite 只適合本機，Vercel 的唯讀檔案系統不能寫入。
+- `POST /api/stripe/checkout`：**需登入**，body `{"plan": "light_pack|standard|premium"}`。
+  Session 會帶 `client_reference_id=<user_id>` 與 `metadata[plan_key]／[user_id]／[tier]`。
+- `POST /api/stripe/webhook`：驗 `Stripe-Signature`，處理 `checkout.session.completed`、
+  `invoice.paid`、`customer.subscription.updated/deleted`，把 tier 與狀態寫入帳本。
+- `GET /api/stripe/session`：付款完成頁用；順便補寫一次權限（以 session id 冪等），
+  所以本機沒有 webhook 也能測試。
+- `GET /api/stripe/entitlement`：回傳登入者目前的層級、訂閱狀態與加購包題數。
+- `POST /api/stripe/portal`：帶 `customer_id`，或由登入者帳本自動找。
+
+**權限帳本**（`ai/liuyao_ai/ledger.py`）：正式環境寫 Upstash Redis（`ent:<uid>`、`pack:<uid>`、
+`link:sub:*`、`link:cust:*`），本機沒有 Upstash 時退回 `ai/data/ledger.sqlite3`。
+加購包扣減順序：每日免費 → 加購包 → 登入贈送 → Promo 題數。
+
+本機測試：
+
+1. 根目錄 `.env` 填 `STRIPE_SECRET_KEY`（`.env` 已被 git 忽略）。
+2. `python ai/server.py`，開 <http://127.0.0.1:8848/pricing.html>，先登入再購買。
+3. 測試卡 `4242 4242 4242 4242`，任意未來到期日與 CVC。
+4. Webhook 用 Stripe CLI：`stripe listen --forward-to localhost:8848/api/stripe/webhook`，
+   把 `whsec_...` 填入 `.env`。
 
 稅務：目前**沒有啟用 Stripe Tax**（先不代收稅）。若日後要對台灣／香港或海外客戶代收稅，需先設定稅務註冊、product tax code 與 price tax behavior，再開 `automatic_tax`。
 
@@ -307,6 +329,7 @@ python ai/tests/_check_divination.py           # 起卦與卦盤
 python ai/tests/_check_api.py                  # API 端到端（需伺服器）
 python ai/tests/_check_board_lock.py           # 一卦只起一次（需伺服器）
 python ai/tests/_check_stream.py               # SSE 串流（需伺服器 + 假 LLM）
+python ai/tests/_check_access.py               # 內容分層（免費／付費、理論與訓練方法）
 node ai/tests/_check_render.js                 # 前端渲染
 ```
 

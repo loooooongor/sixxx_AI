@@ -73,6 +73,7 @@ backup_simplified/
 .npm-cache/
 .agents/
 ai/data/billing.sqlite3
+ai/data/ledger.sqlite3*
 
 # Promo local fallback (dev only)
 ai/data/promo.local.sqlite3*

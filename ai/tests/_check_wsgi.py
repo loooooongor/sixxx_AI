@@ -67,12 +67,15 @@ check("cast 有卦", board.get("hexagram"), "地澤臨")
 check("cast 有變卦", board.get("changed_hexagram"), "地雷復")
 
 r = client.post("/api/preview", json={"board": board, "question": "部署測試"})
-check("preview 200", r.status_code, 200)
-system = r.get_json().get("system") or ""
-check("preview 有角色", system.startswith("你是一位精研六爻十年的占卜師，以繁體中文為人斷卦。"), True)
-check("preview 有規則 13", "三合局必須符合成局位置" in system, True)
-check("preview 無奔走", "奔走" not in system, True)
-check("preview 無破折號", "—" not in (r.get_json().get("user") or ""), True)
+check("雲端不提供 preview", r.status_code, 404)
+
+from liuyao_ai import prompt as pr  # noqa: E402
+
+bundle = pr.build_prompt(board, "部署測試", mode="detailed")
+check("prompt 有角色", bundle.system.startswith("你是一位精研六爻十年的占卜師，以繁體中文為人斷卦。"), True)
+check("prompt 有規則 13", "三合局必須符合成局位置" in bundle.system, True)
+check("prompt 無奔走", "奔走" not in bundle.system, True)
+check("prompt 無破折號", "—" not in bundle.user, True)
 
 r = client.get("/api/nope")
 check("未知 API 404", r.status_code, 404)

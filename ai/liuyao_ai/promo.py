@@ -287,6 +287,20 @@ def consume(user_id: str, amount: int = 1) -> int:
         return -1
 
 
+def refund_credits(user_id: str, amount: int = 1) -> int:
+    """退回一次已扣的 Promo 題數（模型拒答時用）。"""
+    if not user_id or amount <= 0:
+        return get_credits(user_id)
+    if _use_local():
+        return local_store.refund(user_id, amount)
+    try:
+        value = _command("INCRBY", _user_credits_key(user_id), amount)
+        return int(value)
+    except (PromoUnavailable, TypeError, ValueError) as e:
+        log.warning("promo refund failed: %s", type(e).__name__)
+        return -1
+
+
 def redeem(user_id: str, code: str, is_admin: bool = False) -> dict:
     """兌換優惠碼；所有檢查與寫入在同一個 Redis Lua script 完成。
 

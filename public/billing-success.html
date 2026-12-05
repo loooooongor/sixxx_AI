@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
@@ -86,7 +86,11 @@
   const rows = document.getElementById("rows");
   const portalBtn = document.getElementById("portalBtn");
 
-  const PLAN_LABEL = { single: "單次解讀", monthly: "月訂" };
+  const PLAN_LABEL = {
+    light_pack: "輕問包（10 題）",
+    standard: "AI 深度解答（月訂）",
+    premium: "真人批算（月訂）",
+  };
   const PAY_LABEL = { paid: "已付款", unpaid: "尚未付款", no_payment_required: "不需要付款" };
   const SUB_LABEL = { active: "生效中", trialing: "試用中", past_due: "付款逾期", canceled: "已取消", incomplete: "未完成" };
 
@@ -133,13 +137,17 @@
 
       if (data.customer_id) localStorage.setItem(CUSTOMER_KEY, data.customer_id);
       rows.hidden = false;
-      text("plan", PLAN_LABEL[data.plan] || data.plan);
+      text("plan", PLAN_LABEL[data.plan_key] || data.plan_key);
       text("payment", PAY_LABEL[data.payment_status] || data.payment_status);
       text("subscription", SUB_LABEL[data.subscription_status] || data.subscription_status);
       text("email", data.email);
       if (data.amount_total != null) {
         const amount = (data.amount_total / 100).toFixed(2);
         text("amount", (data.currency || "hkd").toUpperCase() + " " + amount);
+      }
+      if (data.fulfilled && data.fulfilled.credits_added) {
+        document.getElementById("lede").textContent +=
+          ` 已為你加入 ${data.fulfilled.credits_added} 題。`;
       }
       if (data.customer_id) portalBtn.hidden = false;
     } catch (err) {
@@ -150,14 +158,10 @@
   }
 
   portalBtn.addEventListener("click", async () => {
-    const customerId = localStorage.getItem(CUSTOMER_KEY);
-    if (!customerId) {
-      showError("這個瀏覽器沒有付款紀錄，無法開啟管理頁。");
-      return;
-    }
+    const customerId = localStorage.getItem(CUSTOMER_KEY) || "";
     portalBtn.disabled = true;
     try {
-      const data = await postJSON("/api/stripe/portal", { customer_id: customerId });
+      const data = await postJSON("/api/stripe/portal", customerId ? { customer_id: customerId } : {});
       if (!data.url) throw new Error("Stripe 沒有回傳管理網址");
       window.location.href = data.url;
     } catch (err) {

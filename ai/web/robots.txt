@@ -2,5 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-# 尚未設定正式網域，sitemap 待補：
-# Sitemap: https://<your-domain>/sitemap.xml
+Sitemap: https://www.zhijinote.com/sitemap.xml

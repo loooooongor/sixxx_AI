@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -26,7 +27,10 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from . import promo as promo_store
+from .ledger import Ledger
 from .promo import PromoError, PromoRateLimited, PromoUnavailable
+from .tiers import ALIASES as TIER_ALIASES
+from .tiers import PLAN_TIERS
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TZ = ZoneInfo("Asia/Hong_Kong")
@@ -42,6 +46,16 @@ M_BONUS_GRANTED = "liuyao_bonus_granted"
 M_CREDITS = "liuyao_credits"
 M_FREE_DAY = "liuyao_free_day"
 M_FREE_USED = "liuyao_free_used"
+M_PLAN = "liuyao_plan"
+M_SUBSCRIBED = "liuyao_subscribed"
+M_BONUS_AT = "liuyao_bonus_at"
+
+#: 登入贈送的體驗題數有效期（天）；過期作廢，避免長期錨定「免費 10 題」。
+BONUS_TTL_DAYS = 14
+
+#: Stripe 查詢快取：email -> (tier, 時間戳)。避免每次解卦都打 Stripe。
+TIER_CACHE_TTL = 300
+_TIER_CACHE: dict[str, tuple[str, float]] = {}
 
 
 class AuthError(RuntimeError):
@@ -195,8 +209,9 @@ def parse_guest_cookie(value: str | None) -> tuple[str, int]:
 
 def _payload(*, logged_in: bool, email: str | None, credits: int,
              free_remaining: int, guest_remaining: int | None,
-             allowed: bool, promo_credits: int = 0) -> dict:
-    remaining = ((free_remaining + credits + promo_credits)
+             allowed: bool, promo_credits: int = 0, pack_credits: int = 0,
+             consumed_from: str = "") -> dict:
+    remaining = ((free_remaining + credits + promo_credits + pack_credits)
                  if logged_in else (guest_remaining or 0))
     limit_reached = remaining <= 0
     return {
@@ -204,12 +219,15 @@ def _payload(*, logged_in: bool, email: str | None, credits: int,
         "email": email,
         "credits": credits,
         "promo_credits": promo_credits,
+        "pack_credits": pack_credits,
         "free_remaining": free_remaining,
         "guest_remaining": guest_remaining,
         "remaining": remaining,
         "allowed": allowed,
         "limit_reached": limit_reached,
         "needs_login": (not logged_in) and not allowed,
+        # 這次扣的是哪一種額度；拒答時用它退回。空字串代表沒有扣。
+        "consumed_from": consumed_from,
     }
 
 
@@ -220,9 +238,11 @@ def _guest_quota(cookie: str | None, consume: bool) -> tuple[dict, str | None]:
         day, used = today, 0
     allowed = used < FREE_PER_DAY
     new_cookie = None
+    consumed_from = ""
     if consume and allowed:
         used += 1
         new_cookie = guest_cookie_value(day, used)
+        consumed_from = "guest"
     left = max(0, FREE_PER_DAY - used)
     return (
         _payload(
@@ -232,6 +252,7 @@ def _guest_quota(cookie: str | None, consume: bool) -> tuple[dict, str | None]:
             free_remaining=0,
             guest_remaining=left,
             allowed=allowed,
+            consumed_from=consumed_from,
         ),
         new_cookie,
     )
@@ -244,9 +265,18 @@ def _user_quota(user: dict, token: str, consume: bool) -> tuple[dict, None]:
     if not meta.get(M_BONUS_GRANTED):
         meta[M_BONUS_GRANTED] = True
         meta[M_CREDITS] = LOGIN_BONUS
+        meta[M_BONUS_AT] = int(time.time())
         changed = True
 
     credits = max(0, int(meta.get(M_CREDITS) or 0))
+    granted_at = int(meta.get(M_BONUS_AT) or 0)
+    if (credits > 0 and granted_at
+            and time.time() > granted_at + BONUS_TTL_DAYS * 86400):
+        # 登入贈送的體驗題數有期限，過期即作廢，避免長期錨定「免費 10 題」。
+        credits = 0
+        meta[M_CREDITS] = 0
+        changed = True
+
     today = _today()
     if str(meta.get(M_FREE_DAY) or "") != today:
         meta[M_FREE_DAY] = today
@@ -255,24 +285,40 @@ def _user_quota(user: dict, token: str, consume: bool) -> tuple[dict, None]:
     used = max(0, int(meta.get(M_FREE_USED) or 0))
     user_id = str(user.get("id") or "")
     promo_credits = promo_store.get_credits(user_id)
+    ledger = Ledger()
+    pack_credits = ledger.pack(user_id)
 
     free_left = max(0, FREE_PER_DAY - used)
-    can_ask = (free_left + credits + promo_credits) > 0
+    can_ask = (free_left + pack_credits + credits + promo_credits) > 0
     allowed = can_ask
+    consumed_from = ""
     if consume:
         if free_left > 0:
             used += 1
             free_left -= 1
             meta[M_FREE_USED] = used
             changed = True
+            consumed_from = "free"
+        elif pack_credits > 0:
+            left = ledger.consume_pack(user_id, 1)
+            if left >= 0:
+                pack_credits = left
+                consumed_from = "pack"
+            elif credits > 0:
+                credits -= 1
+                meta[M_CREDITS] = credits
+                changed = True
+                consumed_from = "credits"
         elif credits > 0:
             credits -= 1
             meta[M_CREDITS] = credits
             changed = True
+            consumed_from = "credits"
         elif promo_credits > 0:
             left = promo_store.consume(user_id, 1)
             if left >= 0:
                 promo_credits = left
+                consumed_from = "promo"
             else:
                 allowed = False
         else:
@@ -287,9 +333,11 @@ def _user_quota(user: dict, token: str, consume: bool) -> tuple[dict, None]:
             email=user.get("email"),
             credits=credits,
             promo_credits=promo_credits,
+            pack_credits=pack_credits,
             free_remaining=free_left,
             guest_remaining=None,
             allowed=allowed,
+            consumed_from=consumed_from,
         ),
         None,
     )
@@ -313,6 +361,169 @@ def check(token: str | None = None, guest_cookie: str | None = None,
     return _guest_quota(guest_cookie, consume)
 
 
+def check_tier(token: str | None = None, guest_cookie: str | None = None,
+               consume: bool = False) -> tuple[dict, str | None, str]:
+    """同 ``check()``，另外回傳服務層級（``paid`` / ``free``）。
+
+    只在真正要解卦的路徑呼叫；層級的 Stripe 查詢有 5 分鐘快取，
+    Supabase metadata 有 ``liuyao_plan`` 時不會打 Stripe。
+    """
+    if token:
+        user = verify_token(token)
+        if not user:
+            raise AuthError("登入已過期，請重新登入")
+        quota, new_cookie = _user_quota(user, token, consume)
+        return quota, new_cookie, tier_for_user(user)
+    quota, new_cookie = _guest_quota(guest_cookie, consume)
+    return quota, new_cookie, "free"
+
+
+def tier_for_user(user: dict | None, allow_lookup: bool = True) -> str:
+    """判斷服務層級。
+
+    優先序：
+    1. `LIUYAO_TIER_OVERRIDE=light|standard|premium|free`（本機測試用）
+    2. `user_metadata.liuyao_plan`（light／standard／premium）
+    3. `user_metadata.liuyao_subscribed == true`
+    4. 以 Email 查 Stripe 的 active／trialing 訂閱（5 分鐘快取）
+    """
+    if not user:
+        return "free"
+
+    override = str(_env("LIUYAO_TIER_OVERRIDE") or "").strip().lower()
+    if override in PLAN_TIERS:
+        return override
+    if override in TIER_ALIASES:
+        return TIER_ALIASES[override]
+    if override == "free":
+        return "free"
+
+    user_id = str(user.get("id") or "")
+    if user_id:
+        try:
+            record = Ledger().get(user_id)
+        except Exception as e:  # noqa: BLE001 - 帳本不可用時退回 metadata
+            log.warning("ledger tier failed: %s", type(e).__name__)
+            record = {}
+        if record:
+            return Ledger().tier(user_id)
+
+    meta = user.get("user_metadata") or {}
+    plan = str(meta.get(M_PLAN) or "").strip().lower()
+    if plan in PLAN_TIERS:
+        return plan
+    if plan in TIER_ALIASES:
+        return TIER_ALIASES[plan]
+    if meta.get(M_SUBSCRIBED) is True:
+        return "standard"
+
+    if not allow_lookup:
+        return "free"
+    email = str(user.get("email") or "").strip().lower()
+    if not email:
+        return "free"
+
+    now = time.time()
+    cached = _TIER_CACHE.get(email)
+    if cached and now - cached[1] < TIER_CACHE_TTL:
+        return cached[0]
+
+    tier = "free"
+    try:
+        if _stripe_subscription(email):
+            tier = "standard"
+    except Exception as e:  # noqa: BLE001
+        log.warning("tier lookup failed: %s", type(e).__name__)
+    _TIER_CACHE[email] = (tier, now)
+    return tier
+
+
+def tier_for_token(token: str | None) -> str:
+    """由 access token 取得層級；未登入或查詢失敗一律當免費版。"""
+    if not token:
+        return "free"
+    try:
+        user = verify_token(token)
+    except QuotaError:
+        return "free"
+    return tier_for_user(user)
+
+
+def refund(token: str | None, consumed_from: str) -> bool:
+    """退回一次已扣的額度（模型拒答時用）。
+
+    只處理登入者：訪客的 cookie 在串流開始時已經送出，無法中途改寫；
+    訪客的問題會在呼叫模型之前由 ``access.classify()`` 攔下，不會扣數。
+    """
+    if not token or consumed_from not in ("free", "credits", "promo", "pack"):
+        return False
+    try:
+        user = verify_token(token)
+    except QuotaError:
+        log.warning("refund skipped: quota service unavailable")
+        return False
+    if not user:
+        return False
+
+    if consumed_from == "pack":
+        user_id = str(user.get("id") or "")
+        if not user_id:
+            return False
+        try:
+            Ledger().add_pack(user_id, 1)
+        except Exception as e:  # noqa: BLE001
+            log.warning("pack refund failed: %s", type(e).__name__)
+            return False
+        return True
+
+    if consumed_from == "promo":
+        user_id = str(user.get("id") or "")
+        if not user_id:
+            return False
+        return promo_store.refund_credits(user_id, 1) >= 0
+
+    meta = dict(user.get("user_metadata") or {})
+    if consumed_from == "free":
+        meta[M_FREE_USED] = max(0, int(meta.get(M_FREE_USED) or 0) - 1)
+    else:
+        meta[M_CREDITS] = max(0, int(meta.get(M_CREDITS) or 0)) + 1
+    try:
+        _update_metadata(token, meta)
+    except QuotaError:
+        log.warning("refund failed: quota service unavailable")
+        return False
+    return True
+
+
+def _stripe_subscription(email: str) -> dict:
+    """以 Email 查 Stripe 的 active／trialing 訂閱；沒有回 ``{}``。
+
+    TODO（三層方案上線時）：改以 price id 對應 light／standard／premium，
+    並以 `client_reference_id` 綁定 user id，不再依賴 Email 比對。
+    """
+    from . import billing
+
+    cfg = billing.BillingConfig.load()
+    if not (cfg.configured() and email):
+        return {}
+    customers = billing._request(
+        cfg, "GET", "/customers", query={"email": email, "limit": 1}, timeout=4.0)
+    rows = customers.get("data") or []
+    if not rows:
+        return {}
+    customer_id = rows[0].get("id")
+    subs = billing._request(
+        cfg, "GET", "/subscriptions",
+        query={"customer": customer_id, "status": "all", "limit": 10},
+        timeout=4.0,
+    )
+    for sub in subs.get("data") or []:
+        status = str(sub.get("status") or "")
+        if status in ("active", "trialing"):
+            return {"plan": "monthly", "status": status}
+    return {}
+
+
 def subscription_status(token: str | None) -> dict:
     """檢查訂閱狀態（用於解鎖自訂 API）。
 
@@ -333,37 +544,19 @@ def subscription_status(token: str | None) -> dict:
     if str(_env("LIUYAO_SUBSCRIPTION_OVERRIDE") or "").lower() in ("1", "true", "yes"):
         return {"subscribed": True, "logged_in": True, "plan": "override",
                 "status": "active", "email": email, "source": "override"}
-    if meta.get("liuyao_subscribed") is True:
+    if meta.get(M_SUBSCRIBED) is True:
         return {"subscribed": True, "logged_in": True, "plan": "monthly",
                 "status": "active", "email": email, "source": "metadata"}
 
     try:
-        from . import billing
-        cfg = billing.BillingConfig.load()
-        if cfg.configured() and email:
-            customers = billing._request(
-                cfg, "GET", "/customers", query={"email": email, "limit": 1})
-            rows = customers.get("data") or []
-            if rows:
-                customer_id = rows[0].get("id")
-                subs = billing._request(
-                    cfg, "GET", "/subscriptions",
-                    query={"customer": customer_id, "status": "all", "limit": 10},
-                )
-                for sub in subs.get("data") or []:
-                    status = str(sub.get("status") or "")
-                    if status in ("active", "trialing"):
-                        return {
-                            "subscribed": True,
-                            "logged_in": True,
-                            "plan": "monthly",
-                            "status": status,
-                            "email": email,
-                            "source": "stripe",
-                        }
+        sub = _stripe_subscription(email)
     except Exception as e:
         # Stripe 暫時不可用時不要誤判為已訂閱
         log.warning("subscription check failed: %s", type(e).__name__)
+        sub = {}
+    if sub:
+        return {"subscribed": True, "logged_in": True, "plan": sub["plan"],
+                "status": sub["status"], "email": email, "source": "stripe"}
 
     return {"subscribed": False, "logged_in": True, "plan": "",
             "status": "", "email": email, "source": "none"}

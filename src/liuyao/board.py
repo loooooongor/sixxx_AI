@@ -172,14 +172,14 @@ def _detect_sanhe(board):
             status = "實成之局"
             formed_by = pair_reasons + (["日月"] if day_month_reason else [])
         elif len(in_board_zhi) == 3:
-            status = "虛合待用(位置或動爻不足)"
+            # 三支都在卦中，只是位置或動爻不足：不能叫缺支。
+            status = "虛合待用(支齊動不足)"
             formed_by = []
         else:
-            missing = [z for z in tri if z not in board_zhi and z not in month_day]
-            if missing:
-                status = f"虛合(缺{''.join(missing)}，待填實)"
-            else:
-                status = "虛合待用(日月有支、動爻不足)"
+            # 卦中缺支即稱缺支，即使該支出現在月建或日辰也一樣，
+            # 因為它不在卦中，仍需待填實。
+            missing = [z for z in tri if z not in board_zhi]
+            status = f"虛合待用(缺{''.join(missing)}，待填實)"
             formed_by = []
 
         result[f"{a}{b}{c}{wx}局"] = {

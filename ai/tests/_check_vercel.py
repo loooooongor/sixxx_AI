@@ -18,6 +18,17 @@ for p in (str(ROOT), str(AI_DIR), str(ROOT / "src")):
 from werkzeug.test import Client  # noqa: E402
 
 from ai.wsgi import app as flask_app  # noqa: E402
+from liuyao_ai import llm as llm_mod  # noqa: E402
+
+# 測試不依賴本機是否填了真的 API key：給一個假的已設定狀態，
+# 並停用寫檔，避免 /api/settings 把使用者的 llm.json 覆蓋。
+llm_mod.LLMConfig.load = staticmethod(
+    lambda: llm_mod.LLMConfig(
+        provider="deepseek", model="deepseek-chat",
+        api_key="sk-test-dummy", base_url="https://api.deepseek.com",
+    )
+)
+llm_mod.LLMConfig.save = lambda self: None
 
 fails = []
 

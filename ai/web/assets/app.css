@@ -304,7 +304,8 @@ button { font-family: inherit; }
   border-radius: 11px;
   box-shadow: var(--shadow-1);
 }
-.topbar-title h2 {
+.topbar-title h2,
+.topbar-title .topbar-heading {
   font-family: var(--font-display);
   font-size: 15px; font-weight: 400;
   letter-spacing: .08em;
@@ -1295,7 +1296,8 @@ button { font-family: inherit; }
   padding: 22px 24px 16px;
   border-bottom: 1px solid var(--line);
 }
-.sheet-head h2 {
+.sheet-head h2,
+.sheet-head .sheet-title {
   font-family: var(--font-display);
   font-size: 19px; font-weight: 400;
   letter-spacing: .2em;
@@ -1640,7 +1642,8 @@ input[type="range"]::-webkit-slider-thumb {
 
 @media (max-width: 620px) {
   .empty-title { font-size: 28px; letter-spacing: .12em; }
-  .topbar-title h2 { font-size: 13px; }
+  .topbar-title h2,
+  .topbar-title .topbar-heading { font-size: 13px; }
   .composer-hint { font-size: 9.5px; }
   .send-btn { width: 36px; height: 36px; }
 
@@ -2139,4 +2142,66 @@ input[type="range"]::-webkit-slider-thumb {
 @media (max-width: 620px) {
   .practitioner { padding: 18px 16px; }
   .practitioner h2 { font-size: 19px; }
+}
+
+.seo-resources {
+  margin-top: 28px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.seo-resource-card {
+  display: block;
+  padding: 14px 16px;
+  background: #faf9f7;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink-2);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  transition: border-color .18s, background .18s;
+}
+.seo-resource-card:hover {
+  border-color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: #fffdfb;
+}
+.seo-resource-card strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.seo-resource-card span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  line-height: 1.65;
+}
+.seo-footer {
+  margin-top: 32px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.seo-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.seo-footer a {
+  color: var(--ink-3);
+  border-bottom: 0;
+}
+.seo-footer a:hover {
+  color: var(--accent);
+}
+@media (max-width: 680px) {
+  .seo-resources { grid-template-columns: 1fr; }
 }

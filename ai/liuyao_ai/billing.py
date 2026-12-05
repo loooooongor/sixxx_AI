@@ -1,10 +1,11 @@
-"""Stripe Payments + Billing for 知幾筆記。
+"""Stripe Checkout（一次性與訂閱）＋ Webhook。
 
-使用 Stripe-hosted Checkout（單次與訂閱）與 Customer Portal；金鑰只從
-環境變數或本機 `.env` 讀取，不寫進程式碼或版控。
-
-本機可用；雲端部署時 SQLite 會因唯讀檔案系統失敗，正式環境請把
-``BillingStore`` 換成 Postgres。
+設計：
+* 金鑰只從環境變數或本機 `.env` 讀取，不寫進程式碼。
+* Price 以 ``lookup_key`` 在執行期解析（可用 ``STRIPE_PRICE_*`` 覆寫），
+  所以 test 與 live 模式不需要改程式，只要環境變數不同。
+* Checkout 一定帶 ``client_reference_id`` 與 ``metadata[user_id]/[plan_key]``，
+  付款完成後由 Webhook 或付款完成頁把權限寫入 ``ledger``（Upstash／SQLite）。
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ import hmac
 import json
 import os
 import secrets
-import sqlite3
 import string
 import time
 from dataclasses import dataclass
@@ -23,10 +23,14 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from .ledger import Ledger
+
 API_BASE = "https://api.stripe.com/v1"
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-DEFAULT_DB = ROOT / "ai" / "data" / "billing.sqlite3"
+
+PRICE_CACHE_TTL = 600
+_PRICE_CACHE: dict[str, tuple[str, float]] = {}
 
 
 class StripeError(RuntimeError):
@@ -38,7 +42,7 @@ def _env(name: str, default: str = "") -> str:
         return os.environ[name]
     for path in (ROOT / ".env", ROOT / "ai" / ".env"):
         try:
-            for raw in path.read_text(encoding="utf-8").splitlines():
+            for raw in path.read_text(encoding="utf-8-sig").splitlines():
                 line = raw.strip()
                 if not line or line.startswith("#") or "=" not in line:
                     continue
@@ -51,30 +55,66 @@ def _env(name: str, default: str = "") -> str:
 
 
 @dataclass(frozen=True)
+class Plan:
+    """一個可販售的方案。"""
+
+    key: str
+    label: str
+    mode: str            # payment / subscription
+    tier: str            # 寫入帳本的層級
+    lookup_key: str
+    env_key: str
+    credits: int = 0     # 一次性方案的題數
+    monthly_quota: int = 0
+
+
+PLANS: dict[str, Plan] = {
+    "light_pack": Plan(
+        key="light_pack", label="輕問包", mode="payment", tier="free",
+        lookup_key="liuyao_light_pack", env_key="STRIPE_PRICE_LIGHT_PACK",
+        credits=10,
+    ),
+    "standard": Plan(
+        key="standard", label="AI 深度解答", mode="subscription", tier="standard",
+        lookup_key="liuyao_standard_month", env_key="STRIPE_PRICE_STANDARD",
+        monthly_quota=40,
+    ),
+    "premium": Plan(
+        key="premium", label="真人批算", mode="subscription", tier="premium",
+        lookup_key="liuyao_premium_month", env_key="STRIPE_PRICE_PREMIUM",
+        monthly_quota=60,
+    ),
+}
+
+#: 舊連結與舊資料的別名
+PLAN_ALIASES = {"monthly": "standard", "single": "light_pack"}
+
+
+def resolve_plan(value: str) -> Plan:
+    key = str(value or "").strip().lower()
+    key = PLAN_ALIASES.get(key, key)
+    plan = PLANS.get(key)
+    if not plan:
+        raise ValueError(f"未知方案：{value}")
+    return plan
+
+
+@dataclass(frozen=True)
 class BillingConfig:
     secret_key: str
     webhook_secret: str
-    price_single: str
-    price_monthly: str
     base_url: str
-    db_path: Path
 
     @classmethod
     def load(cls) -> "BillingConfig":
-        raw_db = Path(_env("LIUYAO_BILLING_DB", str(DEFAULT_DB)))
-        if not raw_db.is_absolute():
-            raw_db = ROOT / raw_db
         return cls(
             secret_key=_env("STRIPE_SECRET_KEY"),
             webhook_secret=_env("STRIPE_WEBHOOK_SECRET"),
-            price_single=_env("STRIPE_PRICE_SINGLE"),
-            price_monthly=_env("STRIPE_PRICE_MONTHLY"),
             base_url=_env("PUBLIC_BASE_URL", "http://127.0.0.1:8848").rstrip("/"),
-            db_path=raw_db,
         )
 
     def configured(self) -> bool:
-        return bool(self.secret_key and self.price_single and self.price_monthly)
+        return bool(self.secret_key)
 
 
 def _pairs(prefix: str, value):
@@ -91,7 +131,8 @@ def _pairs(prefix: str, value):
 
 
 def _request(cfg: BillingConfig, method: str, path: str,
-             params: dict | None = None, query: dict | None = None) -> dict:
+             params: dict | None = None, query: dict | None = None,
+             timeout: float = 20.0) -> dict:
     if not cfg.secret_key:
         raise StripeError("尚未設定 STRIPE_SECRET_KEY")
     headers = {
@@ -100,7 +141,7 @@ def _request(cfg: BillingConfig, method: str, path: str,
     }
     content = urlencode(list(_pairs("", params or {}))).encode("utf-8")
     try:
-        with httpx.Client(timeout=20.0) as client:
+        with httpx.Client(timeout=timeout) as client:
             resp = client.request(
                 method,
                 API_BASE + path,
@@ -120,43 +161,97 @@ def _request(cfg: BillingConfig, method: str, path: str,
     return data
 
 
-def create_checkout(cfg: BillingConfig, plan: str, email: str = "",
+# ────────────────────────────── Price ──────────────────────────────
+
+def resolve_price(cfg: BillingConfig, plan: Plan) -> str:
+    """取得 price id：先看環境變數，再用 lookup_key 查 Stripe（10 分鐘快取）。"""
+    override = _env(plan.env_key)
+    if override:
+        return override
+
+    cached = _PRICE_CACHE.get(plan.lookup_key)
+    if cached and time.time() - cached[1] < PRICE_CACHE_TTL:
+        return cached[0]
+
+    data = _request(
+        cfg, "GET", "/prices",
+        query={"lookup_keys[]": plan.lookup_key, "active": "true", "limit": 1},
+    )
+    rows = data.get("data") or []
+    if not rows:
+        raise StripeError(
+            f"找不到 {plan.lookup_key} 對應的 price；請在 Stripe 建立，"
+            f"或設定 {plan.env_key}。"
+        )
+    price_id = str(rows[0].get("id") or "")
+    if not price_id:
+        raise StripeError("Stripe 回傳的 price 缺少 id")
+    _PRICE_CACHE[plan.lookup_key] = (price_id, time.time())
+    return price_id
+
+
+def clear_price_cache() -> None:
+    _PRICE_CACHE.clear()
+
+
+# ────────────────────────────── Checkout ──────────────────────────────
+
+def create_checkout(cfg: BillingConfig, user_id: str, plan_key: str,
+                    email: str = "", customer_id: str = "",
                     base_url: str | None = None) -> dict:
-    if plan not in ("single", "monthly"):
-        raise ValueError("方案必須是 single 或 monthly")
-    price = cfg.price_single if plan == "single" else cfg.price_monthly
-    if not price:
-        raise StripeError("尚未設定 Stripe price ID")
+    """建立 Checkout Session；回傳 ``{"id", "url", "plan"}``。"""
+    if not user_id:
+        raise ValueError("缺少 user_id，請先登入")
+    plan = resolve_plan(plan_key)
+    price = resolve_price(cfg, plan)
     base = (base_url or cfg.base_url).rstrip("/")
-    mode = "payment" if plan == "single" else "subscription"
-    params = {
-        "mode": mode,
+
+    params: dict = {
+        "mode": plan.mode,
         "line_items": [{"price": price, "quantity": 1}],
         "success_url": f"{base}/billing-success.html?session_id={{CHECKOUT_SESSION_ID}}",
         "cancel_url": f"{base}/pricing.html",
         "allow_promotion_codes": True,
         "locale": "auto",
-        "metadata": {"plan": plan},
+        "client_reference_id": user_id,
+        "metadata": {"plan_key": plan.key, "user_id": user_id, "tier": plan.tier},
         "managed_payments": {"enabled": False},
         "integration_identifier": "zhiji_" + "".join(
             secrets.choice(string.ascii_lowercase) for _ in range(8)
         ),
     }
-    if email:
-        params["customer_email"] = email
-    if mode == "payment":
+
+    if plan.mode == "payment":
         params["customer_creation"] = "always"
+        params["payment_intent_data"] = {
+            "metadata": {"plan_key": plan.key, "user_id": user_id},
+        }
     else:
-        params["subscription_data"] = {"metadata": {"plan": plan}}
+        params["subscription_data"] = {
+            "metadata": {"plan_key": plan.key, "user_id": user_id, "tier": plan.tier},
+        }
+
+    if customer_id:
+        params["customer"] = customer_id
+        params.pop("customer_creation", None)
+    elif email:
+        params["customer_email"] = email
+
     try:
         session = _request(cfg, "POST", "/checkout/sessions", params)
     except StripeError as e:
-        # 舊 API 版本可能還不認得 integration_identifier；不影響 Checkout 本體。
+        # 舊 API 版本可能不認得 integration_identifier；不影響 Checkout 本體。
         if "integration_identifier" not in str(e):
             raise
         params.pop("integration_identifier", None)
         session = _request(cfg, "POST", "/checkout/sessions", params)
-    return {"id": session.get("id"), "url": session.get("url")}
+
+    return {
+        "id": session.get("id"),
+        "url": session.get("url"),
+        "plan": plan.key,
+        "mode": plan.mode,
+    }
 
 
 def retrieve_session(cfg: BillingConfig, session_id: str) -> dict:
@@ -169,7 +264,11 @@ def retrieve_session(cfg: BillingConfig, session_id: str) -> dict:
 
 
 def session_summary(cfg: BillingConfig, session_id: str) -> dict:
-    session = retrieve_session(cfg, session_id)
+    return summary_from(retrieve_session(cfg, session_id))
+
+
+def summary_from(session: dict) -> dict:
+    """把 Checkout Session 整理成前端需要的摘要（不再呼叫網路）。"""
     customer = session.get("customer")
     customer_id = customer.get("id") if isinstance(customer, dict) else customer
     sub = session.get("subscription")
@@ -185,7 +284,8 @@ def session_summary(cfg: BillingConfig, session_id: str) -> dict:
         "payment_status": session.get("payment_status"),
         "customer_id": customer_id,
         "email": details.get("email"),
-        "plan": metadata.get("plan"),
+        "plan_key": metadata.get("plan_key"),
+        "user_id": session.get("client_reference_id") or metadata.get("user_id"),
         "subscription_id": sub_id,
         "subscription_status": sub_status,
         "amount_total": session.get("amount_total"),
@@ -205,13 +305,71 @@ def create_portal(cfg: BillingConfig, customer_id: str,
     return {"url": session.get("url")}
 
 
+# ────────────────────────────── 付款結果 → 權限 ──────────────────────────────
+
+def _metadata(session: dict) -> dict:
+    meta = session.get("metadata") or {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def fulfill(cfg: BillingConfig, session: dict, ledger: Ledger | None = None) -> dict:
+    """把一筆已付款的 Checkout Session 寫進帳本；可重複呼叫（以 session id 冪等）。"""
+    led = ledger or Ledger()
+    meta = _metadata(session)
+    user_id = str(session.get("client_reference_id") or meta.get("user_id") or "")
+    plan_key = str(meta.get("plan_key") or "")
+    if not user_id or not plan_key:
+        return {"fulfilled": False, "reason": "missing_identity"}
+
+    try:
+        plan = resolve_plan(plan_key)
+    except ValueError:
+        return {"fulfilled": False, "reason": "unknown_plan"}
+
+    customer = session.get("customer")
+    customer_id = customer.get("id") if isinstance(customer, dict) else (customer or "")
+    sub = session.get("subscription")
+    subscription_id = sub.get("id") if isinstance(sub, dict) else (sub or "")
+    paid = str(session.get("payment_status") or "") in ("paid", "no_payment_required")
+
+    if customer_id:
+        led.link("cust", str(customer_id), user_id)
+    if subscription_id:
+        led.link("sub", str(subscription_id), user_id)
+
+    result = {"fulfilled": False, "user_id": user_id, "plan_key": plan.key}
+
+    if plan.mode == "payment":
+        if paid and plan.credits:
+            led.add_pack(user_id, plan.credits, ref=str(session.get("id") or ""))
+            led.update(user_id, customer_id=str(customer_id))
+            result.update(fulfilled=True, credits_added=plan.credits,
+                          pack_credits=led.pack(user_id))
+        return result
+
+    # 訂閱
+    status = "active" if paid or str(session.get("status") or "") == "complete" else "pending"
+    led.update(
+        user_id,
+        tier=plan.tier,
+        status=status,
+        plan_key=plan.key,
+        subscription_id=str(subscription_id),
+        customer_id=str(customer_id),
+    )
+    result.update(fulfilled=status == "active", status=status, tier=plan.tier)
+    return result
+
+
+# ────────────────────────────── Webhook ──────────────────────────────
+
 def verify_webhook(cfg: BillingConfig, payload: bytes, signature: str,
                    tolerance: int = 300) -> dict:
     if not cfg.webhook_secret:
         raise StripeError("尚未設定 STRIPE_WEBHOOK_SECRET")
     if not signature:
         raise StripeError("缺少 Stripe-Signature")
-    parts = {}
+    parts: dict[str, list[str]] = {}
     for item in signature.split(","):
         if "=" in item:
             key, value = item.split("=", 1)
@@ -232,146 +390,77 @@ def verify_webhook(cfg: BillingConfig, payload: bytes, signature: str,
         raise StripeError("Webhook payload 不是合法 JSON") from e
 
 
-class BillingStore:
-    """本機 SQLite entitlement store；正式環境請換成 Postgres。"""
-
-    def __init__(self, path: Path | str = DEFAULT_DB):
-        self.path = str(path)
-        if self.path != ":memory:":
-            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path, timeout=5)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS entitlements (
-                customer_id TEXT PRIMARY KEY,
-                email TEXT,
-                plan TEXT,
-                status TEXT,
-                subscription_id TEXT,
-                current_period_end INTEGER,
-                updated_at INTEGER,
-                source_event TEXT
-            );
-            CREATE TABLE IF NOT EXISTS events (
-                event_id TEXT PRIMARY KEY,
-                type TEXT,
-                created INTEGER,
-                customer_id TEXT,
-                payload TEXT
-            );
-            """
-        )
-        self.conn.commit()
-
-    def record_event(self, event: dict) -> None:
-        obj = (event.get("data") or {}).get("object") or {}
-        customer = obj.get("customer")
-        customer_id = customer.get("id") if isinstance(customer, dict) else customer
-        self.conn.execute(
-            "INSERT OR IGNORE INTO events (event_id, type, created, customer_id, payload) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (event.get("id"), event.get("type"), event.get("created"),
-             customer_id, json.dumps(event, ensure_ascii=False)),
-        )
-        self.conn.commit()
-
-    def upsert_entitlement(self, customer_id: str, email: str, plan: str,
-                           status: str, subscription_id: str = "",
-                           current_period_end: int | None = None,
-                           source_event: str = "") -> None:
-        if not customer_id:
-            return
-        self.conn.execute(
-            """
-            INSERT INTO entitlements
-              (customer_id, email, plan, status, subscription_id,
-               current_period_end, updated_at, source_event)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(customer_id) DO UPDATE SET
-              email = COALESCE(NULLIF(excluded.email, ''), entitlements.email),
-              plan = COALESCE(NULLIF(excluded.plan, ''), entitlements.plan),
-              status = excluded.status,
-              subscription_id = COALESCE(NULLIF(excluded.subscription_id, ''), entitlements.subscription_id),
-              current_period_end = COALESCE(excluded.current_period_end, entitlements.current_period_end),
-              updated_at = excluded.updated_at,
-              source_event = excluded.source_event
-            """,
-            (customer_id, email, plan, status, subscription_id,
-             current_period_end, int(time.time()), source_event),
-        )
-        self.conn.commit()
-
-    def get_entitlement(self, customer_id: str) -> dict | None:
-        row = self.conn.execute(
-            "SELECT * FROM entitlements WHERE customer_id = ?", (customer_id,)
-        ).fetchone()
-        return dict(row) if row else None
-
-    def close(self) -> None:
-        self.conn.close()
-
-
-def _plan_for_price(cfg: BillingConfig, price_id: str) -> str:
-    if price_id == cfg.price_monthly:
-        return "monthly"
-    if price_id == cfg.price_single:
-        return "single"
-    return ""
-
-
-def _event_objects(event: dict) -> tuple[dict, str, str]:
-    obj = (event.get("data") or {}).get("object") or {}
-    customer = obj.get("customer")
-    customer_id = customer.get("id") if isinstance(customer, dict) else (customer or "")
-    email = ((obj.get("customer_details") or {}).get("email")
-             or (customer.get("email") if isinstance(customer, dict) else "")
-             or obj.get("receipt_email") or "")
-    return obj, customer_id, email
-
-
 def handle_webhook(cfg: BillingConfig, payload: bytes, signature: str,
-                   store: BillingStore | None = None) -> dict:
+                   ledger: Ledger | None = None) -> dict:
+    """驗簽、去重，然後依事件類型更新權限。回傳原始 event。"""
     event = verify_webhook(cfg, payload, signature)
-    own_store = store is None
-    store = store or BillingStore(cfg.db_path)
-    try:
-        store.record_event(event)
-        event_type = event.get("type") or ""
-        obj, customer_id, email = _event_objects(event)
-        plan = (obj.get("metadata") or {}).get("plan") or ""
-        subscription = obj.get("subscription")
-        subscription_id = subscription.get("id") if isinstance(subscription, dict) else (subscription or "")
-        period_end = obj.get("current_period_end")
-        status = ""
+    led = ledger or Ledger()
 
-        if event_type.startswith("checkout.session."):
-            plan = (obj.get("metadata") or {}).get("plan") or ("monthly" if obj.get("mode") == "subscription" else "single")
-            if event_type == "checkout.session.async_payment_failed":
-                status = "payment_failed"
-            elif obj.get("payment_status") in ("paid", "no_payment_required"):
-                status = "active"
-            else:
-                status = "pending"
-        elif event_type.startswith("customer.subscription."):
-            plan = (obj.get("metadata") or {}).get("plan") or plan
-            raw_status = obj.get("status") or ""
-            status = "active" if raw_status in ("active", "trialing") else raw_status
-            period_end = obj.get("current_period_end") or period_end
-        elif event_type == "invoice.paid":
-            status = "active"
-            period_end = ((obj.get("lines") or {}).get("data") or [{}])[0].get("period", {}).get("end") or period_end
-        elif event_type == "invoice.payment_failed":
-            status = "past_due"
-        else:
-            return event
-
-        if customer_id and status:
-            store.upsert_entitlement(
-                customer_id, email, plan, status,
-                subscription_id, period_end, event_type,
-            )
+    event_id = str(event.get("id") or "")
+    if event_id and not led.first_time(event_id):
         return event
-    finally:
-        if own_store:
-            store.close()
+
+    event_type = str(event.get("type") or "")
+    obj = (event.get("data") or {}).get("object") or {}
+
+    if event_type in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        fulfill(cfg, obj, led)
+
+    elif event_type == "checkout.session.async_payment_failed":
+        meta = _metadata(obj)
+        user_id = str(obj.get("client_reference_id") or meta.get("user_id") or "")
+        if user_id:
+            led.update(user_id, status="payment_failed")
+
+    elif event_type == "invoice.paid":
+        _on_invoice_paid(obj, led)
+
+    elif event_type == "customer.subscription.updated":
+        _on_subscription(obj, led, default_status="active")
+
+    elif event_type == "customer.subscription.deleted":
+        _on_subscription(obj, led, default_status="canceled", force_free=True)
+
+    return event
+
+
+def _on_invoice_paid(invoice: dict, led: Ledger) -> None:
+    sub = invoice.get("subscription")
+    sub_id = sub.get("id") if isinstance(sub, dict) else (sub or "")
+    meta = _metadata(sub if isinstance(sub, dict) else invoice)
+    user_id = (str(meta.get("user_id") or "")
+               or led.uid_for("sub", str(sub_id)))
+    if not user_id:
+        return
+    period_end = 0
+    lines = ((invoice.get("lines") or {}).get("data") or [])
+    if lines:
+        period_end = int((lines[0].get("period") or {}).get("end") or 0)
+    fields = {"status": "active"}
+    if period_end:
+        fields["current_period_end"] = period_end
+    if meta.get("tier"):
+        fields["tier"] = str(meta["tier"])
+    led.update(user_id, **fields)
+
+
+def _on_subscription(sub: dict, led: Ledger, default_status: str,
+                     force_free: bool = False) -> None:
+    sub_id = str(sub.get("id") or "")
+    meta = _metadata(sub)
+    user_id = str(meta.get("user_id") or "") or led.uid_for("sub", sub_id)
+    if not user_id:
+        return
+
+    status = str(sub.get("status") or default_status)
+    if force_free or status in ("canceled", "unpaid", "incomplete_expired"):
+        led.update(user_id, status="canceled", tier="free", subscription_id=sub_id)
+        return
+
+    tier = str(meta.get("tier") or "")
+    record = led.get(user_id)
+    if tier not in ("light", "standard", "premium"):
+        tier = str(record.get("tier") or "standard")
+    current = int(sub.get("current_period_end") or 0)
+    led.update(user_id, status=status, tier=tier,
+               subscription_id=sub_id, current_period_end=current or None)

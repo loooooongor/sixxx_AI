@@ -1,5 +1,10 @@
-﻿"""端到端串流測試：把 LLM 指向假伺服器，驗證 SSE 全流程。"""
+"""端到端串流測試：把 LLM 指向假伺服器，驗證 SSE 全流程。
 
+注意：第 6 節會清空 `ai/config/llm.json` 的 API key 來測 428，
+所以這裡在開始時備份、結束時還原；否則會把使用者本機的金鑰洗掉。
+"""
+
+import atexit
 import json
 import sys
 import urllib.error
@@ -7,7 +12,22 @@ import urllib.request
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8848"
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "llm.json"
+_ORIGINAL = CONFIG_PATH.read_text(encoding="utf-8") if CONFIG_PATH.exists() else None
 fails = []
+
+
+def _restore_config() -> None:
+    try:
+        if _ORIGINAL is not None:
+            CONFIG_PATH.write_text(_ORIGINAL, encoding="utf-8")
+        elif CONFIG_PATH.exists():
+            CONFIG_PATH.unlink()
+    except OSError:
+        pass
+
+
+atexit.register(_restore_config)
 
 
 def check(label, got, want=True):

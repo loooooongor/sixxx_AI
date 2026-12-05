@@ -27,7 +27,10 @@ for _p in (ROOT / "src", HERE):
 
 from flask import Flask, Response, jsonify, request, send_from_directory  # noqa: E402
 
-from liuyao_ai import accounts, billing, divination, knowledge, llm, prompt  # noqa: E402
+from liuyao_ai import (  # noqa: E402
+    access, accounts, billing, divination, knowledge, llm, prompt,
+)
+from liuyao_ai.ledger import Ledger  # noqa: E402
 from server import WEB_DIR, board_from_body, parse_when  # noqa: E402
 
 app = Flask(__name__, static_folder=None)
@@ -99,9 +102,32 @@ def _sse(events) -> Response:
     return resp
 
 
-def _read_events(board: dict, question: str, source: str, mode: str = "detailed"):
+def _refusal_events(board: dict, source: str, mode: str, refusal: dict):
+    """政策攔下的拒答：不呼叫模型、不扣次數。"""
+    def generate():
+        yield "board", board
+        yield "meta", {
+            "provider": "知幾",
+            "model": "內容政策",
+            "prompt_chars": 0,
+            "board_source": source,
+            "mode": mode,
+            "hexagram": board["hexagram"],
+            "changed_hexagram": board.get("changed_hexagram"),
+            "moving_positions": board["moving_positions"],
+            "refused": refusal["kind"],
+        }
+        yield "delta", refusal["message"]
+        yield "done", {"ok": True, "refused": True}
+
+    return generate()
+
+
+def _read_events(board: dict, question: str, source: str, mode: str = "detailed",
+                 tier: str = "free", token: str | None = None,
+                 consumed_from: str = ""):
     cfg = llm.LLMConfig.load()
-    bundle = prompt.build_prompt(board, question, mode=mode)
+    bundle = prompt.build_prompt(board, question, mode=mode, tier=tier)
     yield "board", board
     yield "meta", {
         "provider": cfg.spec["label"],
@@ -113,8 +139,10 @@ def _read_events(board: dict, question: str, source: str, mode: str = "detailed"
         "changed_hexagram": board.get("changed_hexagram"),
         "moving_positions": board["moving_positions"],
     }
+    parts: list[str] = []
     try:
         for chunk in llm.stream_chat(cfg, bundle.system, bundle.messages()):
+            parts.append(chunk)
             yield "delta", chunk
     except llm.LLMError as e:
         yield "error", {"message": str(e)}
@@ -122,7 +150,10 @@ def _read_events(board: dict, question: str, source: str, mode: str = "detailed"
         traceback.print_exc()
         yield "error", {"message": f"伺服器錯誤：{type(e).__name__}"}
     else:
-        yield "done", {"ok": True}
+        refused = access.looks_refused("".join(parts))
+        if refused and consumed_from:
+            accounts.refund(token, consumed_from)
+        yield "done", {"ok": True, "refused": refused}
 
 
 # ────────────────────────────── 靜態檔 ──────────────────────────────
@@ -146,6 +177,46 @@ def login_page():
 @app.get("/billing-success.html")
 def billing_success_page():
     return send_from_directory(WEB_DIR, "billing-success.html")
+
+
+@app.get("/guide.html")
+def guide_page():
+    return send_from_directory(WEB_DIR, "guide.html")
+
+
+@app.get("/glossary.html")
+def glossary_page():
+    return send_from_directory(WEB_DIR, "glossary.html")
+
+
+@app.get("/privacy.html")
+def privacy_page():
+    return send_from_directory(WEB_DIR, "privacy.html")
+
+
+@app.get("/terms.html")
+def terms_page():
+    return send_from_directory(WEB_DIR, "terms.html")
+
+
+@app.get("/robots.txt")
+def robots_txt():
+    return send_from_directory(WEB_DIR, "robots.txt")
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    return send_from_directory(WEB_DIR, "sitemap.xml")
+
+
+@app.get("/site.webmanifest")
+def site_webmanifest():
+    return send_from_directory(WEB_DIR, "site.webmanifest")
+
+
+@app.get("/404.html")
+def not_found_page():
+    return send_from_directory(WEB_DIR, "404.html"), 404
 
 
 @app.get("/assets/<path:rel>")
@@ -287,18 +358,34 @@ def quota_status():
 
 @app.get("/api/stripe/session")
 def stripe_session():
+    cfg = billing.BillingConfig.load()
     session_id = request.args.get("session_id", "")
-    return jsonify(billing.session_summary(billing.BillingConfig.load(), session_id))
+    session = billing.retrieve_session(cfg, session_id)
+    summary = billing.summary_from(session)
+    # 付款完成頁可能比 webhook 先到；這裡補寫一次（以 session id 冪等）。
+    try:
+        summary["fulfilled"] = billing.fulfill(cfg, session)
+    except billing.StripeError as e:
+        summary["fulfilled"] = {"fulfilled": False, "reason": str(e)}
+    return jsonify(summary)
 
 
 @app.get("/api/stripe/entitlement")
 def stripe_entitlement():
-    customer_id = request.args.get("customer_id", "")
-    store = billing.BillingStore(billing.BillingConfig.load().db_path)
-    try:
-        return jsonify({"ok": True, "entitlement": store.get_entitlement(customer_id)})
-    finally:
-        store.close()
+    token = _bearer_token()
+    if not token:
+        return jsonify({"ok": False, "error": "請先登入。", "need_login": True}), 401
+    user = accounts.verify_token(token)
+    if not user:
+        return jsonify({"ok": False, "error": "登入已過期，請重新登入。"}), 401
+    user_id = str(user.get("id") or "")
+    led = Ledger()
+    return jsonify({
+        "ok": True,
+        "entitlement": led.get(user_id),
+        "pack_credits": led.pack(user_id),
+        "tier": led.tier(user_id),
+    })
 
 
 @app.post("/api/stripe/checkout")
@@ -306,15 +393,44 @@ def stripe_checkout():
     body = _read_body()
     cfg = billing.BillingConfig.load()
     if not cfg.configured():
-        raise billing.StripeError("尚未設定 Stripe 金鑰或 price ID")
-    result = billing.create_checkout(cfg, str(body.get("plan") or ""), str(body.get("email") or ""))
+        raise billing.StripeError("尚未設定 STRIPE_SECRET_KEY")
+
+    token = _bearer_token()
+    if not token:
+        return jsonify({
+            "ok": False, "error": "請先登入再購買。", "need_login": True,
+        }), 401
+    try:
+        user = accounts.verify_token(token)
+    except accounts.QuotaError as e:
+        return _error(str(e), 503)
+    if not user:
+        return jsonify({
+            "ok": False, "error": "登入已過期，請重新登入。", "need_login": True,
+        }), 401
+
+    user_id = str(user.get("id") or "")
+    record = Ledger().get(user_id)
+    result = billing.create_checkout(
+        cfg, user_id, str(body.get("plan") or ""),
+        email=str(user.get("email") or ""),
+        customer_id=str(record.get("customer_id") or ""),
+    )
     return jsonify({"ok": True, **result})
 
 
 @app.post("/api/stripe/portal")
 def stripe_portal():
     body = _read_body()
-    result = billing.create_portal(billing.BillingConfig.load(), str(body.get("customer_id") or ""))
+    customer_id = str(body.get("customer_id") or "")
+    if not customer_id:
+        token = _bearer_token()
+        if token:
+            user = accounts.verify_token(token)
+            user_id = str((user or {}).get("id") or "")
+            if user_id:
+                customer_id = str(Ledger().get(user_id).get("customer_id") or "")
+    result = billing.create_portal(billing.BillingConfig.load(), customer_id)
     return jsonify({"ok": True, **result})
 
 
@@ -335,25 +451,9 @@ def cast():
     return jsonify({"ok": True, **result})
 
 
-@app.post("/api/preview")
-def preview():
-    body = _read_body()
-    board, question, source = _resolve_board(body)
-    mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
-    if mode == "detailed" and not _bearer_token():
-        return jsonify({"ok": False, "error": "詳細版需登入後使用。", "need_login": True}), 403
-    bundle = prompt.build_prompt(board, question, mode=mode)
-    return jsonify({
-        "mode": mode,
-        "ok": True,
-        "board": board,
-        "board_source": source,
-        "question": question,
-        "system_chars": len(bundle.system),
-        "user_chars": len(bundle.user),
-        "system": bundle.system,
-        "user": bundle.user,
-    })
+# 注意：雲端不提供 /api/preview。
+# 這支原本會把完整系統提示詞（含知識庫）回給任何未登入的人，
+# 等於繞過免費版的內容邊界。本機開發仍可用 ai/server.py 的版本。
 
 
 @app.post("/api/redeem")
@@ -390,11 +490,19 @@ def read():
             "need_settings": True,
         }), 428
     mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
-    if mode == "detailed" and not _bearer_token():
+    token = _bearer_token()
+    if mode == "detailed" and not token:
         return jsonify({"ok": False, "error": "詳細版需登入後使用。", "need_login": True}), 403
+
+    # 先判斷內容邊界：政策攔下的問題直接拒答，不扣次數、不呼叫模型。
+    tier = accounts.tier_for_token(token)
+    refusal = access.classify(question, tier)
+    if refusal:
+        return _sse(_refusal_events(board, source, mode, refusal))
+
     try:
-        quota, new_cookie = accounts.check(
-            _bearer_token(), request.cookies.get(accounts.GUEST_COOKIE), consume=True)
+        quota, new_cookie, tier = accounts.check_tier(
+            token, request.cookies.get(accounts.GUEST_COOKIE), consume=True)
     except accounts.AuthError as e:
         return jsonify({"ok": False, "error": str(e), "need_login": True}), 401
     except accounts.QuotaError as e:
@@ -409,7 +517,8 @@ def read():
             "need_login": bool(quota.get("needs_login")),
             "quota": quota,
         }), 402
-    resp = _sse(_read_events(board, question, source, mode))
+    resp = _sse(_read_events(board, question, source, mode, tier, token,
+                             quota.get("consumed_from") or ""))
     if new_cookie:
         resp.set_cookie(accounts.GUEST_COOKIE, new_cookie,
                         max_age=accounts.COOKIE_MAX_AGE, httponly=True,
@@ -438,9 +547,15 @@ def followup():
         }), 428
 
     mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
-    if mode == "detailed" and not _bearer_token():
+    token = _bearer_token()
+    if mode == "detailed" and not token:
         return jsonify({"ok": False, "error": "詳細版需登入後使用。", "need_login": True}), 403
-    bundle = prompt.build_followup(board, question, prior, followup_text, mode=mode)
+    tier = accounts.tier_for_token(token)
+    refusal = access.classify(followup_text, tier)
+    if refusal:
+        return _sse(_refusal_events(board, "client", mode, refusal))
+    bundle = prompt.build_followup(board, question, prior, followup_text, mode=mode,
+                                   tier=tier)
 
     def events():
         try:

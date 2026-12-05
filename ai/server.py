@@ -37,7 +37,10 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(HERE))
 
-from liuyao_ai import accounts, billing, divination, knowledge, llm, prompt  # noqa: E402
+from liuyao_ai import (  # noqa: E402
+    access, accounts, billing, divination, knowledge, llm, prompt,
+)
+from liuyao_ai.ledger import Ledger  # noqa: E402
 
 WEB_DIR = HERE / "web"
 HOST = os.environ.get("LIUYAO_HOST", "127.0.0.1")
@@ -235,23 +238,39 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 return self._serve_static("index.html")
             if path in ("/pricing.html", "/billing-success.html", "/robots.txt",
-                        "/login.html"):
+                        "/login.html", "/guide.html", "/glossary.html",
+                        "/privacy.html", "/terms.html", "/sitemap.xml",
+                        "/site.webmanifest", "/404.html"):
                 return self._serve_static(path.lstrip("/"))
             if path.startswith("/assets/"):
                 return self._serve_static(path.lstrip("/"))
             if path == "/api/stripe/session":
                 qs = parse_qs(urlparse(self.path).query)
                 session_id = (qs.get("session_id") or [""])[0]
-                return self._json(billing.session_summary(
-                    billing.BillingConfig.load(), session_id))
-            if path == "/api/stripe/entitlement":
-                qs = parse_qs(urlparse(self.path).query)
-                customer_id = (qs.get("customer_id") or [""])[0]
-                store = billing.BillingStore(billing.BillingConfig.load().db_path)
+                cfg = billing.BillingConfig.load()
+                session = billing.retrieve_session(cfg, session_id)
+                summary = billing.summary_from(session)
                 try:
-                    return self._json({"ok": True, "entitlement": store.get_entitlement(customer_id)})
-                finally:
-                    store.close()
+                    summary["fulfilled"] = billing.fulfill(cfg, session)
+                except billing.StripeError as e:
+                    summary["fulfilled"] = {"fulfilled": False, "reason": str(e)}
+                return self._json(summary)
+            if path == "/api/stripe/entitlement":
+                token = self._bearer_token()
+                if not token:
+                    return self._json({"ok": False, "error": "請先登入。",
+                                       "need_login": True}, 401)
+                user = accounts.verify_token(token)
+                if not user:
+                    return self._json({"ok": False, "error": "登入已過期，請重新登入。"}, 401)
+                user_id = str(user.get("id") or "")
+                led = Ledger()
+                return self._json({
+                    "ok": True,
+                    "entitlement": led.get(user_id),
+                    "pack_credits": led.pack(user_id),
+                    "tier": led.tier(user_id),
+                })
             if path == "/api/health":
                 cfg = llm.LLMConfig.load()
                 kb = knowledge.get_kb()
@@ -429,15 +448,36 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         cfg = billing.BillingConfig.load()
         if not cfg.configured():
-            raise billing.StripeError("尚未設定 Stripe 金鑰或 price ID")
+            raise billing.StripeError("尚未設定 STRIPE_SECRET_KEY")
+        token = self._bearer_token()
+        if not token:
+            return self._json({"ok": False, "error": "請先登入再購買。",
+                               "need_login": True}, 401)
+        user = accounts.verify_token(token)
+        if not user:
+            return self._json({"ok": False, "error": "登入已過期，請重新登入。",
+                               "need_login": True}, 401)
+        user_id = str(user.get("id") or "")
+        record = Ledger().get(user_id)
         result = billing.create_checkout(
-            cfg, str(body.get("plan") or ""), str(body.get("email") or ""))
+            cfg, user_id, str(body.get("plan") or ""),
+            email=str(user.get("email") or ""),
+            customer_id=str(record.get("customer_id") or ""),
+        )
         return self._json({"ok": True, **result})
 
     def _handle_stripe_portal(self) -> None:
         body = self._read_json()
+        customer_id = str(body.get("customer_id") or "")
+        if not customer_id:
+            token = self._bearer_token()
+            if token:
+                user = accounts.verify_token(token)
+                user_id = str((user or {}).get("id") or "")
+                if user_id:
+                    customer_id = str(Ledger().get(user_id).get("customer_id") or "")
         result = billing.create_portal(
-            billing.BillingConfig.load(), str(body.get("customer_id") or ""))
+            billing.BillingConfig.load(), customer_id)
         return self._json({"ok": True, **result})
 
     def _handle_stripe_webhook(self) -> None:
@@ -503,7 +543,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({
                 "ok": False, "error": "詳細版需登入後使用。", "need_login": True,
             }, 403)
-        bundle = prompt.build_prompt(board, question, mode=mode)
+        bundle = prompt.build_prompt(board, question, mode=mode,
+                                     tier=accounts.tier_for_token(self._bearer_token()))
         return self._json({
             "mode": mode,
             "ok": True,
@@ -520,10 +561,32 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         board, question, source = self._resolve_board(body)
         mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
-        if mode == "detailed" and not self._bearer_token():
+        token = self._bearer_token()
+        if mode == "detailed" and not token:
             return self._json({
                 "ok": False, "error": "詳細版需登入後使用。", "need_login": True,
             }, 403)
+
+        # 政策攔下的問題直接拒答，不扣次數、不呼叫模型。
+        tier = accounts.tier_for_token(token)
+        refusal = access.classify(question, tier)
+        if refusal:
+            self._sse_start()
+            self._sse("board", board)
+            self._sse("meta", {
+                "provider": "知幾",
+                "model": "內容政策",
+                "prompt_chars": 0,
+                "board_source": source,
+                "mode": mode,
+                "hexagram": board["hexagram"],
+                "changed_hexagram": board.get("changed_hexagram"),
+                "moving_positions": board["moving_positions"],
+                "refused": refusal["kind"],
+            })
+            self._sse("delta", refusal["message"])
+            self._sse("done", {"ok": True, "refused": True})
+            return
 
         cfg = llm.LLMConfig.load()
         if not cfg.configured():
@@ -536,8 +599,8 @@ class Handler(BaseHTTPRequestHandler):
             }, 428)
 
         try:
-            quota, new_cookie = accounts.check(
-                self._bearer_token(), self._guest_cookie(), consume=True)
+            quota, new_cookie, tier = accounts.check_tier(
+                token, self._guest_cookie(), consume=True)
         except accounts.AuthError as e:
             return self._json({
                 "ok": False, "error": str(e), "need_login": True,
@@ -556,7 +619,7 @@ class Handler(BaseHTTPRequestHandler):
                 "quota": quota,
             }, 402)
 
-        bundle = prompt.build_prompt(board, question, mode=mode)
+        bundle = prompt.build_prompt(board, question, mode=mode, tier=tier)
         extra_headers = {}
         if new_cookie:
             extra_headers["Set-Cookie"] = accounts.set_cookie_header(
@@ -573,10 +636,16 @@ class Handler(BaseHTTPRequestHandler):
             "changed_hexagram": board.get("changed_hexagram"),
             "moving_positions": board["moving_positions"],
         })
+        parts: list[str] = []
+        consumed_from = quota.get("consumed_from") or ""
         try:
             for chunk in llm.stream_chat(cfg, bundle.system, bundle.messages()):
+                parts.append(chunk)
                 self._sse("delta", chunk)
-            self._sse("done", {"ok": True})
+            refused = access.looks_refused("".join(parts))
+            if refused and consumed_from:
+                accounts.refund(token, consumed_from)
+            self._sse("done", {"ok": True, "refused": refused})
         except llm.LLMError as e:
             self._sse("error", {"message": str(e)})
         except (BrokenPipeError, ConnectionResetError):
@@ -602,11 +671,20 @@ class Handler(BaseHTTPRequestHandler):
             }, 428)
 
         mode = prompt.normalize_mode(body.get("detail") or body.get("mode"))
-        if mode == "detailed" and not self._bearer_token():
+        token = self._bearer_token()
+        if mode == "detailed" and not token:
             return self._json({
                 "ok": False, "error": "詳細版需登入後使用。", "need_login": True,
             }, 403)
-        bundle = prompt.build_followup(board, question, prior, followup, mode=mode)
+        tier = accounts.tier_for_token(token)
+        refusal = access.classify(followup, tier)
+        if refusal:
+            self._sse_start()
+            self._sse("delta", refusal["message"])
+            self._sse("done", {"ok": True, "refused": True})
+            return
+        bundle = prompt.build_followup(board, question, prior, followup, mode=mode,
+                                       tier=tier)
         self._sse_start()
         try:
             for chunk in llm.stream_chat(cfg, bundle.system, bundle.messages()):

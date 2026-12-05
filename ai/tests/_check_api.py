@@ -29,7 +29,7 @@ print("=== 1. health ===")
 h = call("/api/health")
 check("ok", h["ok"])
 check("知識庫小節 > 100", h["sections_indexed"] > 100)
-check("12 冊", h["docs_indexed"], 12)
+check("13 冊", h["docs_indexed"], 13)
 check("初始未設定金鑰", h["llm"]["configured"], False)
 
 print("\n=== 2. providers ===")
