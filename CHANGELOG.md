@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README（中/英）結構樹同步更新。
 
 ### Changed
+- **Web（閱讀版型）**: `guide.html`、`glossary.html`、`privacy.html`、`terms.html` 改為刊物式版面，共用 `assets/reading.css`：左側目錄／分類與相關連結、右側文章、行內分享與回到頂部；辭典移除「帝旺」「貴而暫弱」兩條（49→47），JSON-LD 同步重建；指南移除「貴≠旺」字句。
+- **Engine / Prompt（移除「貴≠旺」與十二長生）**: 刪除 `references/03` 的「貴 ≠ 旺」辨析與十二長生章節、`13` 的十二長生象意、`SKILL.md` 辨析 #2 與速查條目；`prompt.py` 不再提十二長生，旺衰只看五行旺相休囚死；引擎移除 `Line.stage` 與「衰絕無力」分支（與「休囚不動無力」重疊），卦盤輸出不含 `stage`；知識庫關鍵詞與章節濾除同步簡化。
 - **Local history（版本更新不丟紀錄）**: `liuyao.history.v1` 改為固定 `liuyao.history`；載入時合併舊 v1、遷移前備份至 `liuyao.history.backup.v1`，並同步鏡像回 v1，舊版前端仍可讀取，刪除也不會被舊資料復活。
 - **Knowledge（選冊）**: `sections_for_board` 依占問關鍵詞加分；保證 02 用神、04 動靜暗破、03 旺衰入選，用神伏藏時保證 14 飛神伏神；描述型占問優先 13 象意。知識庫上下文會濾除「十二長生」章節。
 - **Prompt（只用旺衰）**: 移除十二長生的輸出要求與卦盤 `stage` 欄位，改為只看旺相休囚死；暗動規則明寫「靜爻＋日沖＋（旺相或得明動之爻生助）」。
