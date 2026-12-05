@@ -88,7 +88,7 @@ _CAST_TIME_KEYS = (
 )
 _LINE_KEYS = (
     "pos", "pos_name", "yao_name", "yin_yang", "gan", "zhi", "wx",
-    "qin", "shen", "is_moving", "state", "stage", "tags",
+    "qin", "shen", "is_moving", "state", "tags",
 )
 
 

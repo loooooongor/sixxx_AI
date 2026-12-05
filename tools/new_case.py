@@ -94,7 +94,7 @@ def brief(board, output):
           "  sections  分層解析卡片（用神/世爻/元神暗動/三合/六神/空亡/卦意/應期…）",
           "  verdict  完整斷語（含發展推演與應期辯證）",
           "  summary  一句話總結",
-          "關鍵辨析：暗動≠日破、貴≠旺、虛合待用、空墓出墓、元忌有力無力、沖墓雙向。",
+          "關鍵辨析：暗動≠日破、虛合待用、空墓出墓、元忌有力無力、沖墓雙向。",
           f"填好後生成報告：python tools/generate_report.py {output} -o outputs/report.html"]
     return "\n".join(L)
 

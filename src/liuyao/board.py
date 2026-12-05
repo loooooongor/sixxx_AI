@@ -21,7 +21,7 @@ SANHE_JU = [
     ("巳", "酉", "丑", "金"),
 ]
 from .wuxing import (
-    liuqin, wuxing_state, shier_changsheng, is_prosperous,
+    liuqin, wuxing_state, is_prosperous,
     xunkong, is_void, is_chong, yongshen_role, i_sheng, i_ke,
     is_true_void, four_gods,
 )
@@ -66,8 +66,6 @@ def _spirit_effective(ln, board):
         return (False, "休囚旬空無力")
     if ln.state in ("囚", "死") and not ln.is_moving and not ln.dark_move:
         return (False, "休囚不動無力")
-    if ln.state in ("囚", "死") and ln.stage in ("絕", "墓", "死") and not ln.is_moving:
-        return (False, "衰絕無力")
 
     # —— 有力（任一命中即有力）——
     if ln.is_on_month or ln.is_on_day:
@@ -449,8 +447,7 @@ class Line:
         self.jin_tui = None                 # "化進神"/"化退神"/"化回頭生"/"化回頭克"/"化比和"
         self.in_grave = []                  # 入墓原因列表
         self.grave_is_void = False          # 是否入空墓
-        self.stage = None                   # 十二長生階段
-        self.state = None                   # 旺相休囚死
+        self.state = None                   # 旺衰：旺／相／休／囚／死
         self.role = None                    # 相對用神的四神角色(用/元/忌/仇/閒)
         # —— 擴充套件判定 ——
         self.is_on_day = False              # 臨日建(爻支==日支)
@@ -645,7 +642,6 @@ def cast_board(hexagram, moving, month_zhi, day_gz, yongshen_qin=None):
 
         # 旺衰
         ln.state = wuxing_state(ln.wx, board.month_wx)
-        ln.stage = shier_changsheng(ln.wx, ln.zhi)
         ln.prosperous = is_prosperous(ln.wx, ln.zhi, board.month_zhi, board.day_zhi)
 
         # 空亡

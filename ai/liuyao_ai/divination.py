@@ -283,7 +283,6 @@ def board_to_dict(board, cast_time: CastTime) -> dict:
             "dark_move": ln.dark_move,
             "true_void": ln.true_void,
             "state": ln.state,
-            "stage": ln.stage,
             "jin_tui": ln.jin_tui,
             "in_grave": list(ln.in_grave),
             "grave_is_void": ln.grave_is_void,

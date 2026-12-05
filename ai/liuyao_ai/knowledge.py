@@ -38,7 +38,7 @@ class Section:
 DOC_TOPICS: dict[str, str] = {
     "01": "裝卦 排盤 納甲 六親 世應 六神 宮位 定盤",
     "02": "用神 取用 六親 占事 父母 兄弟 子孫 妻財 官鬼",
-    "03": "旺衰 月建 日辰 當令 旺相休囚死 十二長生 有根",
+    "03": "旺衰 月建 日辰 當令 旺相休囚死 有根",
     "04": "動靜 暗動 月破 日破 空亡 旬空 沖 靜爻",
     "05": "化進 化退 進神 退神 回頭生 回頭克 變爻 變卦",
     "06": "三合 六合 六沖 合局 虛合 實局 填實 入局從化",
@@ -302,7 +302,6 @@ class KnowledgeBase:
             if not text:
                 continue
             body = _trim_doc(text, per_doc_chars)
-            body = _drop_long_sheng(body)
             parts.append(f"## 技法參考：{doc}\n\n{body}")
 
         return "\n\n---\n\n".join(parts)
@@ -324,27 +323,6 @@ def _extract_skill_core(skill: str) -> str:
     if not out:                      # 結構不同的話退回全文前 6000 字
         return skill[:6000]
     return "\n\n".join(out)
-
-
-def _drop_long_sheng(text: str) -> str:
-    """移除「十二長生」章節；本專案不以十二長生論斷，避免知識庫與提示規則衝突。"""
-    out: list[str] = []
-    skip_level = 0
-    for line in text.splitlines():
-        m = re.match(r"^(#{1,4})\s+", line)
-        if m:
-            level = len(m.group(1))
-            if skip_level and level <= skip_level:
-                skip_level = 0
-            if skip_level:
-                continue
-            if "十二長生" in line or "長生" in line:
-                skip_level = level
-                continue
-        if skip_level:
-            continue
-        out.append(line)
-    return "\n".join(out)
 
 
 def _trim_doc(text: str, limit: int) -> str:
